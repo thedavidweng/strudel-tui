@@ -126,6 +126,8 @@ All patterns pass through `PatternSyntax.validate()` before reaching the audio l
 
 ## Dependencies
 
+The Bun patch for `@kabelsalat/web@0.4.1` adds an exports map so ESM imports resolve to `dist/index.mjs` rather than its CommonJS entry. Recheck the need for the patch with a clean install when upgrading the dependency; an old `node_modules` can hide the resolution problem.
+
 | Package | Purpose |
 |---------|---------|
 | `bun` | Runtime, build system, localhost audio server |
