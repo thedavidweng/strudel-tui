@@ -38,7 +38,8 @@ export class SessionStore {
       const contents = JSON.stringify(data, null, 2);
       try {
         await writeFile(filePath, contents, { encoding: 'utf-8', mode: 0o600 });
-      } catch {
+      } catch (err: unknown) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
         sessionDirEnsured = false;
         await ensureSessionDir();
         await writeFile(filePath, contents, { encoding: 'utf-8', mode: 0o600 });
