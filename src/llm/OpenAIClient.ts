@@ -73,6 +73,17 @@ export async function fetchModels(apiKey: string, baseUrl: string): Promise<Mode
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
+function* flushToolCalls(toolCalls: Map<number, { id: string; name: string; argumentParts: string[] }>): Generator<StreamEvent> {
+  for (const tc of toolCalls.values()) {
+    yield {
+      type: 'tool_call_end',
+      id: tc.id,
+      name: tc.name,
+      arguments: tc.argumentParts.join(''),
+    };
+  }
+}
+
 export class OpenAIClient {
   private apiKey: string;
   private baseUrl: string;
@@ -128,20 +139,13 @@ export class OpenAIClient {
 
     const parser = new SSEParser(response.body);
 
-    const toolCalls: Map<number, { id: string; name: string; arguments: string }> = new Map();
+    const toolCalls: Map<number, { id: string; name: string; argumentParts: string[] }> = new Map();
 
     try {
       let data: string | null;
       while ((data = await parser.next()) !== null) {
         if (data === '[DONE]') {
-          for (const [_index, tc] of toolCalls) {
-            yield {
-              type: 'tool_call_end',
-              id: tc.id,
-              name: tc.name,
-              arguments: tc.arguments,
-            };
-          }
+          yield* flushToolCalls(toolCalls);
           yield { type: 'done', finish_reason: 'stop' };
           return;
         }
@@ -162,7 +166,7 @@ export class OpenAIClient {
                 toolCalls.set(index, {
                   id: tc.id || `call_${index}`,
                   name: tc.function?.name || '',
-                  arguments: '',
+                  argumentParts: [],
                 });
                 if (tc.id && tc.function?.name) {
                   yield {
@@ -177,7 +181,7 @@ export class OpenAIClient {
               if (tc.id) existing.id = tc.id;
               if (tc.function?.name) existing.name = tc.function.name;
               if (tc.function?.arguments) {
-                existing.arguments += tc.function.arguments;
+                existing.argumentParts.push(tc.function.arguments);
                 yield {
                   type: 'tool_call_delta',
                   id: existing.id,
@@ -188,21 +192,12 @@ export class OpenAIClient {
           }
 
           if (chunk.choices[0]?.finish_reason) {
-            for (const [_index, tc] of toolCalls) {
-              yield {
-                type: 'tool_call_end',
-                id: tc.id,
-                name: tc.name,
-                arguments: tc.arguments,
-              };
-            }
+            yield* flushToolCalls(toolCalls);
             yield { type: 'done', finish_reason: chunk.choices[0].finish_reason };
             return;
           }
         } catch (err: unknown) {
-          if (data !== '[DONE]') {
-            console.warn('[OpenAIClient] skipping malformed SSE chunk:', err instanceof Error ? err.message : err);
-          }
+          console.warn('[OpenAIClient] skipping malformed SSE chunk:', err instanceof Error ? err.message : err);
         }
       }
     } finally {

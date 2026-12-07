@@ -41,10 +41,9 @@ export class ChatHistory {
     if (this._messages.length === 0) return [];
     const last = this._messages[this._messages.length - 1]!;
     if (last.role === 'user' && contextSuffix) {
-      return [
-        ...this._messages.slice(0, -1),
-        { role: 'user', content: last.content + contextSuffix },
-      ];
+      const messages = this._messages.slice();
+      messages[messages.length - 1] = { role: 'user', content: last.content + contextSuffix };
+      return messages;
     }
     return [...this._messages];
   }
