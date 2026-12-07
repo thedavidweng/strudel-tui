@@ -339,3 +339,30 @@ describe('render edges', () => {
     expect(text).toContain('…');
   });
 });
+
+describe('highlighting regression coverage', () => {
+  test('renders strings, comments, numbers, and known functions together', () => {
+    const panel = new PatternPanel();
+    panel.setPattern('fast(2, s("bd sn")).gain(0.5) // 42 hats');
+    const text = panel.render(100).map(stripAnsi).join('\n');
+    expect(text).toContain('fast(2, s("bd sn")).gain(0.5) // 42 hats');
+  });
+
+  test('repeated renders are stable when line highlighting is cached', () => {
+    const panel = new PatternPanel();
+    panel.setPattern('s("bd").lpf(800) // cached');
+    const first = panel.render(80);
+    const second = panel.render(80);
+    expect(second).toEqual(first);
+  });
+
+  test('setPattern refreshes cached source lines', () => {
+    const panel = new PatternPanel();
+    panel.setPattern('s("bd")');
+    panel.render(80);
+    panel.setPattern('note("c3")');
+    const text = panel.render(80).map(stripAnsi).join('\n');
+    expect(text).toContain('note("c3")');
+    expect(text).not.toContain('s("bd")');
+  });
+});

@@ -23,6 +23,22 @@ const SETUP_TIPS: string[] = [
 ];
 
 const TIP_INTERVAL_MS = 10_000;
+const STYLE_TITLE = chalk.hex(colors.primary).bold;
+const STYLE_TIP = chalk.hex(colors.textMuted);
+const STYLE_SEPARATOR = chalk.hex(colors.textMuted)('  ·  ');
+const STYLE_BPM = chalk.hex(colors.bpm);
+const STYLE_PATTERN = chalk.hex(colors.pattern);
+const STYLE_MODE_CONFIGURED = chalk.hex(colors.success);
+const STYLE_MODE_KEYWORD = chalk.hex(colors.textMuted);
+const STYLE_MODEL = chalk.hex(colors.textDim);
+const STYLE_MODEL_MISSING = chalk.hex(colors.warning);
+const STYLE_BORDER = chalk.hex(colors.border);
+const STYLE_PLAYING = chalk.hex(colors.playing).bold;
+const STYLE_STOPPED = chalk.hex(colors.stopped).bold;
+const STYLE_SPINNER = chalk.hex(colors.primary);
+const TITLE = `strudel-tui v${VERSION}`;
+const STYLED_TITLE = STYLE_TITLE(TITLE);
+const TITLE_WIDTH = visibleWidth(TITLE);
 
 export interface StatusBarProps {
   playing: boolean;
@@ -39,6 +55,8 @@ export class StatusBar implements Component {
   private _spinTick = 0;
   private _tipIdx = 0;
   private _lastTipTime = Date.now();
+  private _renderCacheKey = '';
+  private _renderCacheLines: string[] | null = null;
 
   constructor(props: StatusBarProps) {
     this._props = { streaming: false, ...props };
@@ -70,42 +88,50 @@ export class StatusBar implements Component {
       this._lastTipTime = now;
     }
 
+    const cacheKey = [
+      width,
+      playing,
+      bpm,
+      patternName,
+      mode,
+      streaming,
+      model,
+      this._spinTick,
+      this._tipIdx,
+    ].join('\u001f');
+    if (cacheKey === this._renderCacheKey && this._renderCacheLines) {
+      return this._renderCacheLines.slice();
+    }
+
     const isConfigured = mode === 'llm';
     const tips = isConfigured ? TOOLBAR_TIPS : SETUP_TIPS;
     const tip = tips[this._tipIdx % tips.length]!;
 
-    const title = `strudel-tui v${VERSION}`;
-    const styledTitle = chalk.hex(colors.primary).bold(title);
-    const styledTip = chalk.hex(colors.textMuted)(tip);
-    const titleVis = visibleWidth(title);
+    const styledTip = STYLE_TIP(tip);
     const tipVis = visibleWidth(tip);
-    const gap = Math.max(2, width - titleVis - tipVis);
-    const line1Raw = styledTitle + ' '.repeat(gap) + styledTip;
+    const gap = Math.max(2, width - TITLE_WIDTH - tipVis);
+    const line1Raw = STYLED_TITLE + ' '.repeat(gap) + styledTip;
     const line1 = truncateToWidth(line1Raw, width);
 
     const stateLabel = playing ? 'PLAYING' : 'STOPPED';
-    const stateColor = playing ? colors.playing : colors.stopped;
     const stateStyled = streaming
-      ? chalk.hex(colors.primary)(BRAILLE_DOTS[this._spinTick % BRAILLE_DOTS.length]!)
-      : chalk.hex(stateColor).bold(stateLabel);
+      ? STYLE_SPINNER(BRAILLE_DOTS[this._spinTick % BRAILLE_DOTS.length]!)
+      : (playing ? STYLE_PLAYING : STYLE_STOPPED)(stateLabel);
 
     const modeLabel = isConfigured ? '◆ AI' : '◇ keyword';
-    const modeColor = isConfigured ? colors.success : colors.textMuted;
-
-    const sep = chalk.hex(colors.textMuted)('  ·  ');
-    const bpmStyled = chalk.hex(colors.bpm)(`${bpm} BPM`);
-    const patternStyled = chalk.hex(colors.pattern)(patternName);
-    const modeStyled = chalk.hex(modeColor)(modeLabel);
+    const modeStyled = (isConfigured ? STYLE_MODE_CONFIGURED : STYLE_MODE_KEYWORD)(modeLabel);
 
     const modelText = (isConfigured && model)
-      ? chalk.hex(colors.textDim)(model)
-      : chalk.hex(colors.warning)('model not set — /config');
+      ? STYLE_MODEL(model)
+      : STYLE_MODEL_MISSING('model not set — /config');
 
-    const line2Raw = stateStyled + sep + bpmStyled + sep + patternStyled + sep + modeStyled + sep + modelText;
+    const line2Raw = stateStyled + STYLE_SEPARATOR + STYLE_BPM(`${bpm} BPM`) + STYLE_SEPARATOR + STYLE_PATTERN(patternName) + STYLE_SEPARATOR + modeStyled + STYLE_SEPARATOR + modelText;
     const line2 = truncateToWidth(line2Raw, width);
 
-    const line3 = chalk.hex(colors.border)('─'.repeat(width));
+    const line3 = STYLE_BORDER('─'.repeat(width));
 
-    return [line1, line2, line3];
+    this._renderCacheKey = cacheKey;
+    this._renderCacheLines = [line1, line2, line3];
+    return this._renderCacheLines.slice();
   }
 }
