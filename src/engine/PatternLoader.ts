@@ -87,11 +87,23 @@ export class PatternLoader {
   /** Saves a pattern by name into the user pattern directory. */
   async savePattern(name: string, code: string): Promise<void> {
     const safe = validateName(name);
-    if (!this._dirEnsured) {
-      await mkdir(this._userDir, { recursive: true, mode: 0o700 });
-      this._dirEnsured = true;
+    const filePath = join(this._userDir, `${safe}${EXT}`);
+    await this._ensureDir();
+    try {
+      await writeFile(filePath, code, 'utf-8');
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      // The directory was removed after it was first created.
+      this._dirEnsured = false;
+      await this._ensureDir();
+      await writeFile(filePath, code, 'utf-8');
     }
-    await writeFile(join(this._userDir, `${safe}${EXT}`), code, 'utf-8');
+  }
+
+  private async _ensureDir(): Promise<void> {
+    if (this._dirEnsured) return;
+    await mkdir(this._userDir, { recursive: true, mode: 0o700 });
+    this._dirEnsured = true;
   }
 }
 

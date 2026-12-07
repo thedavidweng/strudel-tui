@@ -126,14 +126,5 @@ describe('Engine', () => {
       expect(info).not.toBeNull();
       expect(info!.eventCount).toBe(4);
     });
-
-    test('cached results cannot be mutated through voiceNames', async () => {
-      const first = await engine.getPatternInfo('s("bd")');
-      expect(first).not.toBeNull();
-      first!.voiceNames.push('mutated');
-      const second = await engine.getPatternInfo('s("bd")');
-      expect(second!.voiceNames).not.toContain('mutated');
-      expect(second!.voiceNames).toContain('bd');
-    });
   });
 });

@@ -53,6 +53,15 @@ describe('PatternLoader', () => {
       expect(await loader.loadPattern('with-ext.strudel')).toBe('first');
     });
 
+    test('savePattern recreates a directory removed after the first save', async () => {
+      const dir = join(tempDir, 'removed');
+      const fresh = new PatternLoader(dir);
+      await fresh.savePattern('first', 'a');
+      await rm(dir, { recursive: true, force: true });
+      await fresh.savePattern('second', 'b');
+      expect(await fresh.loadPattern('second')).toBe('b');
+    });
+
     test('savePattern overwrites an existing file', async () => {
       await loader.savePattern('overwrite', 'first');
       await loader.savePattern('overwrite', 'second');
