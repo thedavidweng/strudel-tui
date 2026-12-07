@@ -1,8 +1,18 @@
 import chalk from 'chalk';
 import { Component, matchesKey, CURSOR_MARKER, visibleWidth } from '@earendil-works/pi-tui';
-import { ConfigManager } from '../config/ConfigManager.js';
+import { ConfigManager, type StrudelConfig } from '../config/ConfigManager.js';
 import { fetchModels, type ModelInfo } from '../llm/OpenAIClient.js';
 import { colors, BRAILLE_DOTS } from './theme.js';
+
+const styleBorder = chalk.hex(colors.border);
+const stylePrimary = chalk.hex(colors.primary);
+const stylePrimaryBold = chalk.hex(colors.primary).bold;
+const styleText = chalk.hex(colors.text);
+const styleTextBold = chalk.hex(colors.text).bold;
+const styleTextMuted = chalk.hex(colors.textMuted);
+const styleTextDim = chalk.hex(colors.textDim);
+const styleWarning = chalk.hex(colors.warning);
+const styleSuccess = chalk.hex(colors.success);
 
 interface ProviderPreset {
   label: string;
@@ -104,18 +114,11 @@ export class InlineConfig implements Component {
       case 'confirm':
         return this._handleListInput(data, 2, (idx) => {
           if (idx === 0) {
-            try {
-              const config = new ConfigManager();
-              config.set('apiKey', this._apiKey);
-              config.set('baseUrl', this._baseUrl);
-              config.set('model', this._model);
-            } catch (err: unknown) {
-              // A disk-permission problem must not crash the TUI.
-              console.warn(`Could not save configuration: ${err instanceof Error ? err.message : String(err)}`);
-              this._onClose(false);
-              return;
-            }
-            this._onClose(true);
+            this._onClose(this._saveConfig([
+              ['apiKey', this._apiKey],
+              ['baseUrl', this._baseUrl],
+              ['model', this._model],
+            ]));
           } else {
             this._onClose(false);
           }
@@ -130,17 +133,17 @@ export class InlineConfig implements Component {
     const panelWidth = Math.min(width - 2, 60);
     const contentWidth = panelWidth;
 
-    lines.push(chalk.hex(colors.border)('╭' + '─'.repeat(panelWidth) + '╮'));
+    lines.push(styleBorder('╭' + '─'.repeat(panelWidth) + '╮'));
 
     const title = this._mode === 'provider' ? 'Switch Provider' : 'AI Configuration';
     const escHint = '(esc to cancel)';
-    const headerContent = chalk.hex(colors.primary).bold(` ${title} `) + chalk.hex(colors.textDim)(escHint);
+    const headerContent = stylePrimaryBold(` ${title} `) + styleTextDim(escHint);
     lines.push(this._borderLine(headerContent, contentWidth));
 
-    lines.push(chalk.hex(colors.border)('├' + '─'.repeat(panelWidth) + '┤'));
+    lines.push(styleBorder('├' + '─'.repeat(panelWidth) + '┤'));
 
     if (this._step === 'select-model' && this._fetchError) {
-      lines.push(this._borderLine(chalk.hex(colors.warning)(` ${this._fetchError}`), contentWidth));
+      lines.push(this._borderLine(styleWarning(` ${this._fetchError}`), contentWidth));
       lines.push(this._borderLine('', contentWidth));
     }
 
@@ -169,7 +172,7 @@ export class InlineConfig implements Component {
         break;
     }
 
-    lines.push(chalk.hex(colors.border)('╰' + '─'.repeat(panelWidth) + '╯'));
+    lines.push(styleBorder('╰' + '─'.repeat(panelWidth) + '╯'));
 
     return lines;
   }
@@ -263,22 +266,30 @@ export class InlineConfig implements Component {
     }
   }
 
+  private _saveConfig(entries: [keyof StrudelConfig, string][]): boolean {
+    try {
+      const config = new ConfigManager();
+      for (const [key, value] of entries) {
+        config.set(key, value);
+      }
+      return true;
+    } catch (err: unknown) {
+      // A disk-permission problem must not crash the TUI.
+      console.warn(`Could not save configuration: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  }
+
   private _selectProvider(preset: ProviderPreset): void {
     this._provider = preset;
     this._baseUrl = preset.baseUrl;
     this._model = preset.model;
 
     if (this._mode === 'provider') {
-      try {
-        const config = new ConfigManager();
-        config.set('baseUrl', preset.baseUrl);
-        config.set('model', preset.model);
-      } catch (err: unknown) {
-        console.warn(`Could not save configuration: ${err instanceof Error ? err.message : String(err)}`);
-        this._onClose(false);
-        return;
-      }
-      this._onClose(true);
+      this._onClose(this._saveConfig([
+        ['baseUrl', preset.baseUrl],
+        ['model', preset.model],
+      ]));
       return;
     }
 
@@ -316,71 +327,72 @@ export class InlineConfig implements Component {
       });
   }
 
-  private _renderProviderList(lines: string[], cw: number): void {
-    lines.push(this._borderLine(chalk.hex(colors.text)(' Select an AI provider:'), cw));
-    lines.push(this._borderLine('', cw));
+  private _renderSelectableList(lines: string[], cw: number, title: string, items: string[], hint: string): void {
+    if (title) {
+      lines.push(this._borderLine(styleText(title), cw));
+      lines.push(this._borderLine('', cw));
+    }
 
-    const maxVisible = Math.min(PROVIDERS.length, 10);
+    const maxVisible = Math.min(items.length, 10);
     const scrollOffset = Math.max(0, this._selectedIndex - maxVisible + 1);
 
-    for (let i = scrollOffset; i < Math.min(PROVIDERS.length, scrollOffset + maxVisible); i++) {
-      const preset = PROVIDERS[i]!;
+    for (let i = scrollOffset; i < Math.min(items.length, scrollOffset + maxVisible); i++) {
       const sel = i === this._selectedIndex;
-      const indicator = chalk.hex(sel ? colors.primary : colors.textMuted)(sel ? '▸' : ' ');
+      const indicator = (sel ? stylePrimary : styleTextMuted)(sel ? '▸' : ' ');
       const label = sel
-        ? chalk.hex(colors.primary).bold(` ${preset.label}`)
-        : chalk.hex(colors.text)(` ${preset.label}`);
+        ? stylePrimaryBold(` ${items[i]}`)
+        : styleText(` ${items[i]}`);
       lines.push(this._borderLine(indicator + label, cw));
     }
 
-    lines.push(this._borderLine('', cw));
-    lines.push(this._borderLine(chalk.hex(colors.textMuted)(' Arrow keys to navigate, Enter to select'), cw));
+    if (hint) {
+      lines.push(this._borderLine('', cw));
+      lines.push(this._borderLine(styleTextMuted(hint), cw));
+    }
+  }
+
+  private _renderProviderList(lines: string[], cw: number): void {
+    this._renderSelectableList(
+      lines,
+      cw,
+      ' Select an AI provider:',
+      PROVIDERS.map((preset) => preset.label),
+      ' Arrow keys to navigate, Enter to select',
+    );
   }
 
   private _renderTextInput(lines: string[], cw: number, label: string, value: string, masked: boolean): void {
     const providerLabel = this._provider?.label ?? '';
-    lines.push(this._borderLine(chalk.hex(colors.text)(` Enter ${label} for ${providerLabel}:`), cw));
+    lines.push(this._borderLine(styleText(` Enter ${label} for ${providerLabel}:`), cw));
     lines.push(this._borderLine('', cw));
 
     const display = masked ? '*'.repeat(value.length) : value;
     const before = display.slice(0, this._cursorPos);
     const after = display.slice(this._cursorPos);
-    const inputLine = chalk.hex(colors.textDim)(` ${label}: `) + chalk.hex(colors.text)(before) + CURSOR_MARKER + chalk.hex(colors.text)(after);
+    const inputLine = styleTextDim(` ${label}: `) + styleText(before) + CURSOR_MARKER + styleText(after);
     lines.push(this._borderLine(inputLine, cw));
 
     lines.push(this._borderLine('', cw));
     const hint = this._step === 'api-key'
       ? ' Press Enter to continue'
       : ` Example: ${this._provider?.model || 'gpt-4o'}`;
-    lines.push(this._borderLine(chalk.hex(colors.textMuted)(hint), cw));
+    lines.push(this._borderLine(styleTextMuted(hint), cw));
   }
 
   private _renderFetching(lines: string[], cw: number): void {
     const frame = BRAILLE_DOTS[this._spinTick % BRAILLE_DOTS.length]!;
-    const spinnerLine = chalk.hex(colors.primary)(` ${frame} `) + chalk.hex(colors.text)(` Fetching models from ${this._baseUrl}`);
+    const spinnerLine = stylePrimary(` ${frame} `) + styleText(` Fetching models from ${this._baseUrl}`);
     lines.push(this._borderLine(spinnerLine, cw));
   }
 
   private _renderModelList(lines: string[], cw: number): void {
-    lines.push(this._borderLine(chalk.hex(colors.text)(` Select a model (${this._models.length} available):`), cw));
-    lines.push(this._borderLine('', cw));
-
-    const maxVisible = Math.min(this._models.length, 10);
-    const scrollOffset = Math.max(0, this._selectedIndex - maxVisible + 1);
-
-    for (let i = scrollOffset; i < Math.min(this._models.length, scrollOffset + maxVisible); i++) {
-      const m = this._models[i]!;
-      const sel = i === this._selectedIndex;
-      const indicator = chalk.hex(sel ? colors.primary : colors.textMuted)(sel ? '▸' : ' ');
-      const text = m.owned_by ? `${m.id}  (${m.owned_by})` : m.id;
-      const label = sel
-        ? chalk.hex(colors.primary).bold(` ${text}`)
-        : chalk.hex(colors.text)(` ${text}`);
-      lines.push(this._borderLine(indicator + label, cw));
-    }
-
-    lines.push(this._borderLine('', cw));
-    lines.push(this._borderLine(chalk.hex(colors.textMuted)(' Arrow keys to browse, Enter to select'), cw));
+    this._renderSelectableList(
+      lines,
+      cw,
+      ` Select a model (${this._models.length} available):`,
+      this._models.map((m) => (m.owned_by ? `${m.id}  (${m.owned_by})` : m.id)),
+      ' Arrow keys to browse, Enter to select',
+    );
   }
 
   private _renderConfirm(lines: string[], cw: number): void {
@@ -388,30 +400,22 @@ export class InlineConfig implements Component {
       ? this._apiKey.slice(0, 4) + '****' + this._apiKey.slice(-4)
       : '****';
 
-    lines.push(this._borderLine(chalk.hex(colors.text).bold(' Configuration summary:'), cw));
+    lines.push(this._borderLine(styleTextBold(' Configuration summary:'), cw));
     lines.push(this._borderLine('', cw));
-    lines.push(this._borderLine(chalk.hex(colors.text)('  Provider:  ') + chalk.hex(colors.primary)(this._provider?.label ?? ''), cw));
-    lines.push(this._borderLine(chalk.hex(colors.text)('  API Key:   ') + chalk.hex(colors.warning)(maskedKey), cw));
-    lines.push(this._borderLine(chalk.hex(colors.text)('  Base URL:  ') + chalk.hex(colors.success)(this._baseUrl), cw));
-    lines.push(this._borderLine(chalk.hex(colors.text)('  Model:     ') + chalk.hex(colors.success)(this._model), cw));
+    lines.push(this._borderLine(styleText('  Provider:  ') + stylePrimary(this._provider?.label ?? ''), cw));
+    lines.push(this._borderLine(styleText('  API Key:   ') + styleWarning(maskedKey), cw));
+    lines.push(this._borderLine(styleText('  Base URL:  ') + styleSuccess(this._baseUrl), cw));
+    lines.push(this._borderLine(styleText('  Model:     ') + styleSuccess(this._model), cw));
     lines.push(this._borderLine('', cw));
-    lines.push(this._borderLine(chalk.hex(colors.text)(' Save this configuration?'), cw));
+    lines.push(this._borderLine(styleText(' Save this configuration?'), cw));
     lines.push(this._borderLine('', cw));
 
-    const options = ['Yes, save', 'No, cancel'];
-    for (let i = 0; i < options.length; i++) {
-      const sel = i === this._selectedIndex;
-      const indicator = chalk.hex(sel ? colors.primary : colors.textMuted)(sel ? '▸' : ' ');
-      const label = sel
-        ? chalk.hex(colors.primary).bold(` ${options[i]}`)
-        : chalk.hex(colors.text)(` ${options[i]}`);
-      lines.push(this._borderLine(indicator + label, cw));
-    }
+    this._renderSelectableList(lines, cw, '', ['Yes, save', 'No, cancel'], '');
   }
 
   private _borderLine(content: string, contentWidth: number): string {
     const pad = Math.max(0, contentWidth - visibleWidth(content));
-    return chalk.hex(colors.border)('│') + content + ' '.repeat(pad) + chalk.hex(colors.border)('│');
+    return styleBorder('│') + content + ' '.repeat(pad) + styleBorder('│');
   }
 
   invalidate(): void {

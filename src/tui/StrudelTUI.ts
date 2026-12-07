@@ -22,8 +22,9 @@ import { GutterContainer } from './GutterContainer.js';
 import { InlineConfig } from './InlineConfig.js';
 import { MessageHistory } from './MessageHistory.js';
 import { PatternPanel } from './PatternPanel.js';
-import { SLASH_COMMANDS } from './SlashCommandMenu.js';
+import { commandNeedsArg, findSlashCommand } from './SlashCommandMenu.js';
 import { SlashCommandMenu } from './SlashCommandMenu.js';
+import { InputController, type InputHost } from './InputController.js';
 import { StatusBar } from './StatusBar.js';
 import type { MessageType } from './MessageHistory.js';
 
@@ -39,9 +40,7 @@ type ConfigPanelMode = 'config' | 'provider' | null;
 const CHROME_GUTTER = 1;
 const DEFAULT_PATTERN = `// Start typing your Strudel pattern here\nd1 $ s "bd sn"`;
 
-const COMMANDS_WITH_ARGS = ['/make', '/edit', '/load'];
-
-export class StrudelTUI {
+export class StrudelTUI implements InputHost {
   private readonly agent: Agent;
   private readonly audio: AudioController;
   private readonly configManager: ConfigManager;
@@ -58,7 +57,7 @@ export class StrudelTUI {
   private readonly statusBar: StatusBar;
   private readonly messageHistory: MessageHistory;
   private readonly patternPanel: PatternPanel;
-  private readonly slashMenu: SlashCommandMenu;
+  readonly slashMenu: SlashCommandMenu;
   private readonly inputField: Input;
   private configPanel: InlineConfig | null = null;
 
@@ -66,16 +65,15 @@ export class StrudelTUI {
   private readonly bpm: number;
   private readonly debug: boolean;
   private playing = false;
-  private streaming = false;
+  streaming = false;
   private streamingText = '';
   private streamingError = false;
-  private readonly inputHistory: string[] = [];
-  private historyIndex = -1;
-  private exitArmed = 0;
   private readonly queuedMessages: string[] = [];
   private stopped = false;
   private savedConsole: Pick<Console, 'log' | 'warn' | 'error'> | null = null;
   private streamAbort: AbortController | null = null;
+  private readonly inputController: InputController;
+  private readonly patternLoader = new PatternLoader();
 
   constructor(options: StrudelTUIOptions) {
     this.pattern = options.initialPattern ?? DEFAULT_PATTERN;
@@ -133,6 +131,8 @@ export class StrudelTUI {
     this.tui.addChild(this.slashMenuContainer);
     this.tui.addChild(this.configContainer);
     this.tui.addChild(this.editorContainer);
+
+    this.inputController = new InputController(this);
   }
 
   start(): void {
@@ -141,7 +141,7 @@ export class StrudelTUI {
     // surface it in the message history instead.
     this.redirectConsole();
 
-    this.tui.addInputListener((data: string) => this.handleGlobalInput(data));
+    this.tui.addInputListener((data: string) => this.inputController.handleInput(data));
 
     this.tui.setFocus(this.inputField);
 
@@ -179,7 +179,7 @@ export class StrudelTUI {
     }
   }
 
-  private exit(code = 0): void {
+  exit(code = 0): void {
     void this.stop().finally(() => process.exit(code));
   }
 
@@ -215,154 +215,70 @@ export class StrudelTUI {
     }
   }
 
-  private handleGlobalInput(data: string): { consume?: boolean } | undefined {
-    if (this.configPanel) {
-      const consumed = this.configPanel.handleInput(data);
-      if (consumed) {
-        this.tui.requestRender();
-        return { consume: true };
-      }
-      return undefined;
-    }
-
-    if (matchesKey(data, Key.ctrl('c'))) {
-      if (this.streaming) {
-        this.streamAbort?.abort();
-        this.streaming = false;
-        this.streamingError = true;
-        if (this.streamingText) {
-          this.messageHistory.finalizeStreamingMessage(this.streamingText);
-          this.streamingText = '';
-        }
-        this.addMessage('system', 'Interrupted');
-        this.statusBar.update({ streaming: false });
-        this.tui.requestRender();
-        return { consume: true };
-      }
-      const now = Date.now();
-      if (now - this.exitArmed < 1500) {
-        this.exit();
-        return { consume: true };
-      } else {
-        this.exitArmed = now;
-        if (this.inputField.getValue().length > 0) {
-          this.inputField.setValue('');
-          this.updateSlashMenu();
-        } else {
-          this.addMessage('system', 'Press ctrl+c again to exit');
-        }
-      }
-      this.tui.requestRender();
-      return { consume: true };
-    }
-
-    if (this.patternPanel.editMode) {
-      return this.handleEditModeInput(data);
-    }
-
-    if (matchesKey(data, Key.ctrl('e'))) {
-      if (this.streaming) {
-        this.addMessage('system', 'Cannot edit while the agent is working');
-        return { consume: true };
-      }
-      this.patternPanel.enterEditMode();
-      this.tui.requestRender();
-      return { consume: true };
-    }
-
-    if (matchesKey(data, Key.ctrl('p'))) {
-      void this.handlePlayToggle();
-      return { consume: true };
-    }
-
-    if (matchesKey(data, Key.ctrl('s'))) {
-      void this.handleSave();
-      return { consume: true };
-    }
-
-    if (matchesKey(data, Key.ctrl('l'))) {
-      this.messageHistory.clear();
-      this.tui.requestRender();
-      return { consume: true };
-    }
-
-    if (matchesKey(data, Key.escape)) {
-      if (this.configPanel) {
-        this.closeConfigPanel(false);
-        return { consume: true };
-      }
-      if (this.slashMenu.visible) {
-        this.slashMenu.setFilter('');
-        this.inputField.setValue('');
-        this.tui.requestRender();
-        return { consume: true };
-      }
-      if (this.inputField.getValue().length > 0) {
-        this.inputField.setValue('');
-        this.slashMenu.setFilter('');
-        this.tui.requestRender();
-        return { consume: true };
-      }
-      return undefined;
-    }
-
-    if (matchesKey(data, Key.tab) && this.slashMenu.visible) {
-      this.slashMenu.confirm();
-      const selected = this.slashMenu.getSelected();
-      if (selected) {
-        const needsArg = COMMANDS_WITH_ARGS.includes(selected.name);
-        this.inputField.setValue(needsArg ? selected.name + ' ' : selected.name);
-        this.slashMenu.setFilter('');
-      }
-      this.tui.requestRender();
-      return { consume: true };
-    }
-
-    if (matchesKey(data, Key.up)) {
-      if (this.slashMenu.visible) {
-        this.slashMenu.navigateUp();
-        this.tui.requestRender();
-        return { consume: true };
-      }
-      if (this.inputHistory.length > 0) {
-        const idx = this.historyIndex + 1;
-        if (idx < this.inputHistory.length) {
-          this.historyIndex = idx;
-          this.inputField.setValue(this.inputHistory[this.inputHistory.length - 1 - idx]!);
-          this.slashMenu.setFilter(this.inputField.getValue());
-          this.tui.requestRender();
-        }
-      }
-      return { consume: true };
-    }
-
-    if (matchesKey(data, Key.down)) {
-      if (this.slashMenu.visible) {
-        this.slashMenu.navigateDown();
-        this.tui.requestRender();
-        return { consume: true };
-      }
-      if (this.historyIndex > 0) {
-        this.historyIndex -= 1;
-        this.inputField.setValue(this.inputHistory[this.inputHistory.length - 1 - this.historyIndex]!);
-      } else {
-        this.historyIndex = -1;
-        this.inputField.setValue('');
-      }
-      this.slashMenu.setFilter(this.inputField.getValue());
-      this.tui.requestRender();
-      return { consume: true };
-    }
-
-    queueMicrotask(() => {
-      this.slashMenu.setFilter(this.inputField.getValue());
-      this.tui.requestRender();
-    });
-
-    return undefined;
+  get editMode(): boolean {
+    return this.patternPanel.editMode;
   }
 
-  private handleEditModeInput(data: string): { consume: boolean } {
+  get configPanelOpen(): boolean {
+    return this.configPanel !== null;
+  }
+
+  getInputValue(): string {
+    return this.inputField.getValue();
+  }
+
+  setInputValue(value: string): void {
+    this.inputField.setValue(value);
+  }
+
+  requestRender(): void {
+    this.tui.requestRender();
+  }
+
+  handleConfigPanelInput(data: string): boolean {
+    return this.configPanel?.handleInput(data) ?? false;
+  }
+
+  interruptStream(): void {
+    this.streamAbort?.abort();
+    this.streaming = false;
+    this.streamingError = true;
+    if (this.streamingText) {
+      this.messageHistory.finalizeStreamingMessage(this.streamingText);
+      this.streamingText = '';
+    }
+    this.addMessage('system', 'Interrupted');
+    this.statusBar.update({ streaming: false });
+    this.tui.requestRender();
+  }
+
+  showExitHint(): void {
+    this.addMessage('system', 'Press ctrl+c again to exit');
+  }
+
+  enterEditMode(): void {
+    if (this.streaming) {
+      this.addMessage('system', 'Cannot edit while the agent is working');
+      return;
+    }
+    this.patternPanel.enterEditMode();
+    this.tui.requestRender();
+  }
+
+  playToggle(): void {
+    void this.handlePlayToggle();
+  }
+
+  savePattern(): void {
+    void this.handleSave();
+  }
+
+  clearMessages(): void {
+    this.messageHistory.clear();
+    this.tui.requestRender();
+  }
+
+  routeEditModeInput(data: string): { consume: boolean } {
     if (matchesKey(data, Key.ctrl('x'))) {
       const edited = this.patternPanel.exitEditMode(true);
       this.pattern = edited;
@@ -395,13 +311,10 @@ export class StrudelTUI {
     this.inputField.setValue('');
     this.slashMenu.setFilter('');
 
-    this.inputHistory.push(trimmed);
-    this.historyIndex = -1;
+    this.inputController.recordInput(trimmed);
 
     if (trimmed.startsWith('/')) {
-      const cmd = SLASH_COMMANDS.find(
-        (c) => c.name === trimmed || c.alias?.includes(trimmed),
-      );
+      const cmd = findSlashCommand(trimmed);
       if (cmd) {
         this.addMessage('user', cmd.name);
         this.executeCommand(cmd.name);
@@ -414,7 +327,7 @@ export class StrudelTUI {
   }
 
   executeCommand(cmdName: string): void {
-    const needsArg = COMMANDS_WITH_ARGS.includes(cmdName);
+    const needsArg = commandNeedsArg(cmdName);
     if (needsArg) {
       this.inputField.setValue(cmdName + ' ');
       this.tui.requestRender();
@@ -546,17 +459,20 @@ export class StrudelTUI {
     switch (event.type) {
       case 'text_delta':
         this.streamingText += event.delta;
-        this.updateStreamingMessage();
+        this.messageHistory.updateOrAddStreamingMessage(this.streamingText + '▌');
         break;
       case 'tool_call':
         this.addMessage('tool', `▸ ${event.name}`);
         break;
       case 'tool_result':
-        this.updateLastToolMessage(`▸ ${event.name} → ${event.result}`);
+        this.messageHistory.updateOrAddLastToolMessage(`▸ ${event.name} → ${event.result}`);
         break;
       case 'done':
         if (!this.streamingError) {
-          this.finalizeStreamingMessage(event.response.message || this.streamingText);
+          const finalText = event.response.message || this.streamingText;
+          if (finalText) {
+            this.messageHistory.finalizeStreamingMessage(finalText);
+          }
         }
         if (event.response.pattern) {
           this.pattern = event.response.pattern;
@@ -575,20 +491,6 @@ export class StrudelTUI {
         break;
     }
     this.tui.requestRender();
-  }
-
-  private updateStreamingMessage(): void {
-    this.messageHistory.updateOrAddStreamingMessage(this.streamingText + '▌');
-  }
-
-  private updateLastToolMessage(content: string): void {
-    this.messageHistory.updateOrAddLastToolMessage(content);
-  }
-
-  private finalizeStreamingMessage(finalText: string): void {
-    if (finalText) {
-      this.messageHistory.finalizeStreamingMessage(finalText);
-    }
   }
 
   private flushQueue(): void {
@@ -637,9 +539,8 @@ export class StrudelTUI {
 
   private async handleSave(): Promise<void> {
     try {
-      const loader = new PatternLoader();
-      await loader.savePattern('untitled', this.pattern);
-      this.addMessage('system', `Saved to ${join(loader.userPatternDir, 'untitled.strudel')}`);
+      await this.patternLoader.savePattern('untitled', this.pattern);
+      this.addMessage('system', `Saved to ${join(this.patternLoader.userPatternDir, 'untitled.strudel')}`);
     } catch (err: unknown) {
       this.addMessage('error', `Save error: ${(err instanceof Error ? err.message : String(err))}`);
     }
@@ -679,10 +580,6 @@ export class StrudelTUI {
     }
 
     this.tui.requestRender();
-  }
-
-  private updateSlashMenu(): void {
-    this.slashMenu.setFilter(this.inputField.getValue());
   }
 
   private addMessage(type: MessageType, content: string): void {

@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach } from 'bun:test';
-import { SlashCommandMenu, SLASH_COMMANDS, type SlashCommand } from '../src/tui/SlashCommandMenu';
+import { SlashCommandMenu, SLASH_COMMANDS, findSlashCommand, commandNeedsArg, type SlashCommand } from '../src/tui/SlashCommandMenu';
 
 describe('SLASH_COMMANDS registry', () => {
   test('each command has name and description', () => {
@@ -189,5 +189,47 @@ describe('SlashCommandMenu', () => {
       customMenu.setFilter('/test');
       expect(customMenu.length).toBe(1);
     });
+  });
+});
+
+describe('findSlashCommand', () => {
+  test('finds a command by exact name', () => {
+    expect(findSlashCommand('/play')?.name).toBe('/play');
+  });
+
+  test('finds a command by alias', () => {
+    expect(findSlashCommand('/start')?.name).toBe('/play');
+    expect(findSlashCommand('/q')?.name).toBe('/quit');
+    expect(findSlashCommand('/create')?.name).toBe('/make');
+  });
+
+  test('returns undefined for unknown input', () => {
+    expect(findSlashCommand('/nope')).toBeUndefined();
+  });
+
+  test('every name and alias in SLASH_COMMANDS resolves', () => {
+    for (const cmd of SLASH_COMMANDS) {
+      expect(findSlashCommand(cmd.name)).toBe(cmd);
+      for (const alias of cmd.alias ?? []) {
+        expect(findSlashCommand(alias)).toBe(cmd);
+      }
+    }
+  });
+});
+
+describe('commandNeedsArg', () => {
+  test('true for commands declared with args', () => {
+    expect(commandNeedsArg('/make')).toBe(true);
+    expect(commandNeedsArg('/edit')).toBe(true);
+    expect(commandNeedsArg('/load')).toBe(true);
+  });
+
+  test('false for commands without args', () => {
+    expect(commandNeedsArg('/play')).toBe(false);
+    expect(commandNeedsArg('/quit')).toBe(false);
+  });
+
+  test('false for unknown commands', () => {
+    expect(commandNeedsArg('/nope')).toBe(false);
   });
 });

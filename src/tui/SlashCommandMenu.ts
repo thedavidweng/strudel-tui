@@ -2,6 +2,13 @@ import chalk from 'chalk';
 import { Component, fuzzyFilter, visibleWidth } from '@earendil-works/pi-tui';
 import { colors } from './theme.js';
 
+const styleBorder = chalk.hex(colors.border);
+const stylePrimary = chalk.hex(colors.primary);
+const stylePrimaryBold = chalk.hex(colors.primary).bold;
+const styleText = chalk.hex(colors.text);
+const styleTextMuted = chalk.hex(colors.textMuted);
+const styleTextDim = chalk.hex(colors.textDim);
+
 export interface SlashCommand {
   name: string;
   alias?: string[];
@@ -24,6 +31,22 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/config',  description: 'Show AI config' },
   { name: '/provider', description: 'Switch AI provider' },
 ];
+
+const SLASH_COMMAND_LOOKUP = new Map<string, SlashCommand>();
+for (const cmd of SLASH_COMMANDS) {
+  SLASH_COMMAND_LOOKUP.set(cmd.name, cmd);
+  for (const alias of cmd.alias ?? []) {
+    SLASH_COMMAND_LOOKUP.set(alias, cmd);
+  }
+}
+
+export function findSlashCommand(input: string): SlashCommand | undefined {
+  return SLASH_COMMAND_LOOKUP.get(input);
+}
+
+export function commandNeedsArg(name: string): boolean {
+  return findSlashCommand(name)?.args !== undefined;
+}
 
 export class SlashCommandMenu implements Component {
   private _invalidate: (() => void) | null = null;
@@ -53,31 +76,31 @@ export class SlashCommandMenu implements Component {
     const lines: string[] = [];
     const contentWidth = Math.max(20, width - 2);
 
-    lines.push(chalk.hex(colors.border)('─'.repeat(contentWidth)));
+    lines.push(styleBorder('─'.repeat(contentWidth)));
 
     for (let i = 0; i < this._filtered.length; i++) {
       const cmd = this._filtered[i]!;
       const isSelected = i === this._selectedIndex;
 
       const indicator = isSelected ? '▸' : ' ';
-      const styledIndicator = chalk.hex(isSelected ? colors.primary : colors.textMuted)(indicator);
+      const styledIndicator = (isSelected ? stylePrimary : styleTextMuted)(indicator);
 
       const displayArgs = cmd.args ? ` ${cmd.args}` : '';
       const nameStr = cmd.name + displayArgs;
       const styledName = isSelected
-        ? chalk.hex(colors.primary).bold(` ${nameStr}`)
-        : chalk.hex(colors.text)(` ${nameStr}`);
+        ? stylePrimaryBold(` ${nameStr}`)
+        : styleText(` ${nameStr}`);
 
       const nameVis = visibleWidth(nameStr) + 2; // indicator + space + name
       const pad = Math.max(1, 20 - nameVis);
       const padding = ' '.repeat(pad);
 
-      const styledDesc = chalk.hex(colors.textDim)(cmd.description);
+      const styledDesc = styleTextDim(cmd.description);
 
       lines.push(styledIndicator + styledName + padding + styledDesc);
     }
 
-    lines.push(chalk.hex(colors.border)('─'.repeat(contentWidth)));
+    lines.push(styleBorder('─'.repeat(contentWidth)));
 
     return lines;
   }
