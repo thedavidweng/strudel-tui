@@ -12,69 +12,65 @@ const KNOWN_FUNCTIONS = new Set([
   'setcps', 'setcpm',
 ]);
 
-const SYNTAX_STRING   = /("[^"]*"|'[^']*')/g;
-const SYNTAX_NUMBER   = /\b(\d+\.?\d*)\b/g;
-const SYNTAX_FUNCTION = /\b([a-zA-Z_]\w*)\s*\(/g;
-const SYNTAX_COMMENT  = /(\/\/.*$)/gm;
+const STYLE_TEXT = chalk.hex(colors.text);
+const STYLE_TEXT_MUTED = chalk.hex(colors.textMuted);
+const STYLE_STRING = chalk.hex(colors.success);
+const STYLE_NUMBER = chalk.hex(colors.warning);
+const STYLE_FUNCTION = chalk.hex('#5CCFE6');
+const STYLE_BORDER = chalk.hex(colors.border);
+const STYLE_TITLE = chalk.hex(colors.primary).bold;
+const STYLE_PLAYING = chalk.hex(colors.playing).bold;
+const STYLE_STOPPED = chalk.hex(colors.stopped);
+const STYLE_MODE = chalk.hex(colors.warning);
+
+const SYNTAX_TOKEN = /(\/\/.*$)|("[^"]*"|'[^']*')|\b(\d+\.?\d*)\b|\b([a-zA-Z_]\w*)(\s*\()/gm;
+const HIGHLIGHT_CACHE_LIMIT = 512;
+const highlightCache = new Map<string, string>();
 
 function highlightLine(line: string): string {
-  const STYLE_COMMENT = chalk.hex(colors.textMuted);
-  const STYLE_STRING = chalk.hex(colors.success);
-  const STYLE_NUMBER = chalk.hex(colors.warning);
-  const STYLE_FUNCTION = chalk.hex('#5CCFE6');
+  const cached = highlightCache.get(line);
+  if (cached !== undefined) return cached;
 
-  interface Token { start: number; end: number; text: string; type: 'comment' | 'string' | 'number' | 'function'; }
-  const tokens: Token[] = [];
-
-  for (const m of line.matchAll(SYNTAX_COMMENT)) {
-    tokens.push({ start: m.index!, end: m.index! + m[0].length, text: m[0], type: 'comment' });
-  }
-
-  const insideComment = (pos: number) => tokens.some(t => t.type === 'comment' && pos >= t.start && pos < t.end);
-
-  for (const m of line.matchAll(SYNTAX_STRING)) {
-    if (insideComment(m.index!)) continue;
-    tokens.push({ start: m.index!, end: m.index! + m[0].length, text: m[0], type: 'string' });
-  }
-
-  const insideString = (pos: number) => tokens.some(t => t.type === 'string' && pos >= t.start && pos < t.end);
-
-  for (const m of line.matchAll(SYNTAX_NUMBER)) {
-    if (insideString(m.index!) || insideComment(m.index!)) continue;
-    tokens.push({ start: m.index!, end: m.index! + m[0].length, text: m[0], type: 'number' });
-  }
-
-  for (const m of line.matchAll(SYNTAX_FUNCTION)) {
-    const name = m[1]!;
-    if (!KNOWN_FUNCTIONS.has(name)) continue;
-    if (insideString(m.index!) || insideComment(m.index!)) continue;
-    tokens.push({ start: m.index!, end: m.index! + m[1]!.length, text: m[1]!, type: 'function' });
-  }
-
-  if (tokens.length === 0) return chalk.hex(colors.text)(line);
-
-  const styleMap: Record<string, (s: string) => string> = {
-    comment: STYLE_COMMENT,
-    string: STYLE_STRING,
-    number: STYLE_NUMBER,
-    function: STYLE_FUNCTION,
-  };
-
-  tokens.sort((a, b) => a.start - b.start);
+  SYNTAX_TOKEN.lastIndex = 0;
   let result = '';
-  let cursor = 0;
-  for (const tok of tokens) {
-    if (tok.start > cursor) result += chalk.hex(colors.text)(line.slice(cursor, tok.start));
-    result += styleMap[tok.type]!(tok.text);
-    cursor = tok.end;
+  let plainStart = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = SYNTAX_TOKEN.exec(line)) !== null) {
+    const [raw, comment, quoted, number, fn] = match;
+    let tokenEnd = match.index + raw.length;
+    let styled: ((s: string) => string) | null = null;
+
+    if (comment !== undefined) styled = STYLE_TEXT_MUTED;
+    else if (quoted !== undefined) styled = STYLE_STRING;
+    else if (number !== undefined) styled = STYLE_NUMBER;
+    else if (fn !== undefined && KNOWN_FUNCTIONS.has(fn)) {
+      tokenEnd = match.index + fn.length;
+      styled = STYLE_FUNCTION;
+    }
+
+    if (styled) {
+      if (match.index > plainStart) result += STYLE_TEXT(line.slice(plainStart, match.index));
+      result += styled(line.slice(match.index, tokenEnd));
+      plainStart = tokenEnd;
+    }
   }
-  if (cursor < line.length) result += chalk.hex(colors.text)(line.slice(cursor));
+
+  if (plainStart < line.length) result += STYLE_TEXT(line.slice(plainStart));
+  if (result === '') result = STYLE_TEXT(line);
+
+  if (highlightCache.size >= HIGHLIGHT_CACHE_LIMIT) {
+    const oldest = highlightCache.keys().next().value;
+    if (oldest !== undefined) highlightCache.delete(oldest);
+  }
+  highlightCache.set(line, result);
   return result;
 }
 
 export class PatternPanel implements Component {
   private _invalidate: (() => void) | null = null;
   private _pattern = '';
+  private _patternLines = [''];
   private _playing = false;
   private _spinTick = 0;
 
@@ -84,8 +80,6 @@ export class PatternPanel implements Component {
   private _editBuffer: string[] = [];
   private _originalPattern = '';
   private _scrollOffset = 0;
-
-  onApply: ((pattern: string) => void) | null = null;
 
   setInvalidate(fn: () => void): void {
     this._invalidate = fn;
@@ -97,8 +91,8 @@ export class PatternPanel implements Component {
 
     const modeLabel = this._editMode ? ' editing ' : '';
     const playingLabel = this._playing
-      ? chalk.hex(colors.playing).bold(` ${BRAILLE_DOTS[this._spinTick % BRAILLE_DOTS.length]} playing `)
-      : chalk.hex(colors.stopped)(' stopped ');
+      ? STYLE_PLAYING(` ${BRAILLE_DOTS[this._spinTick % BRAILLE_DOTS.length]} playing `)
+      : STYLE_STOPPED(' stopped ');
     if (this._playing) this._spinTick++;
 
     const titleText = ' Pattern Editor ';
@@ -108,19 +102,19 @@ export class PatternPanel implements Component {
     const borderVis = 2;
     const gap = 1;
     const dashCount = Math.max(1, panelWidth - borderVis - titleVis - modeVis - playingVis - gap);
-    let topBorder = chalk.hex(colors.border)('┌') + chalk.hex(colors.primary).bold(titleText);
+    let topBorder = STYLE_BORDER('┌') + STYLE_TITLE(titleText);
     if (this._editMode) {
       const modeDash = Math.floor(Math.max(0, dashCount - modeVis) / 2);
-      topBorder += chalk.hex(colors.border)('─'.repeat(modeDash));
-      topBorder += chalk.hex(colors.warning)(modeLabel);
-      topBorder += chalk.hex(colors.border)('─'.repeat(Math.max(0, dashCount - modeDash - modeVis)));
+      topBorder += STYLE_BORDER('─'.repeat(modeDash));
+      topBorder += STYLE_MODE(modeLabel);
+      topBorder += STYLE_BORDER('─'.repeat(Math.max(0, dashCount - modeDash - modeVis)));
     } else {
-      topBorder += chalk.hex(colors.border)('─'.repeat(dashCount));
+      topBorder += STYLE_BORDER('─'.repeat(dashCount));
     }
-    topBorder += ' ' + playingLabel + chalk.hex(colors.border)('┐');
+    topBorder += ' ' + playingLabel + STYLE_BORDER('┐');
     lines.push(topBorder);
 
-    const sourceLines = this._editMode ? this._editBuffer : this._pattern.split('\n');
+    const sourceLines = this._editMode ? this._editBuffer : this._patternLines;
     const patternLines = sourceLines.length === 0 ? [''] : sourceLines;
     const gutterWidth = String(patternLines.length).length;
     const prefixOverhead = gutterWidth + 4;
@@ -141,9 +135,9 @@ export class PatternPanel implements Component {
     const endLine = this._editMode ? Math.min(patternLines.length, startLine + availableHeight) : patternLines.length;
 
     if (patternLines.length === 0 || (patternLines.length === 1 && patternLines[0] === '')) {
-      const emptyContent = chalk.hex(colors.textMuted)(' (no pattern)');
+      const emptyContent = STYLE_TEXT_MUTED(' (no pattern)');
       const pad = Math.max(0, panelWidth - visibleWidth(emptyContent) - 2);
-      lines.push(chalk.hex(colors.border)('│') + emptyContent + ' '.repeat(pad) + chalk.hex(colors.border)('│'));
+      lines.push(STYLE_BORDER('│') + emptyContent + ' '.repeat(pad) + STYLE_BORDER('│'));
     } else {
       for (let i = startLine; i < endLine; i++) {
         const lineNum = String(i + 1).padStart(gutterWidth, ' ');
@@ -151,9 +145,9 @@ export class PatternPanel implements Component {
         const truncated = raw.length > contentMax ? raw.slice(0, Math.max(0, contentMax - 1)) + '…' : raw;
 
         const gutterIndicator = this._editMode && i === this._cursorLine ? '>' : ' ';
-        const gutter = chalk.hex(colors.textMuted)(`${gutterIndicator}${lineNum}`);
+        const gutter = STYLE_TEXT_MUTED(`${gutterIndicator}${lineNum}`);
 
-        const pipe = chalk.hex(colors.border)(' │ ');
+        const pipe = STYLE_BORDER(' │ ');
 
         let highlighted: string;
         if (this._editMode && i === this._cursorLine) {
@@ -171,25 +165,26 @@ export class PatternPanel implements Component {
           contentVis = visibleWidth(content);
         }
         const pad = Math.max(0, panelWidth - contentVis - 2);
-        lines.push(chalk.hex(colors.border)('│') + ' ' + content + ' '.repeat(pad) + chalk.hex(colors.border)('│'));
+        lines.push(STYLE_BORDER('│') + ' ' + content + ' '.repeat(pad) + STYLE_BORDER('│'));
       }
     }
 
     if (this._editMode) {
       const helpText = ' ^X Save&Exit ^E Discard ';
-      const helpContent = chalk.hex(colors.textMuted)(helpText);
+      const helpContent = STYLE_TEXT_MUTED(helpText);
       const helpVis = visibleWidth(helpText);
       const helpPad = Math.max(0, panelWidth - helpVis - 2);
-      lines.push(chalk.hex(colors.border)('│') + helpContent + ' '.repeat(helpPad) + chalk.hex(colors.border)('│'));
+      lines.push(STYLE_BORDER('│') + helpContent + ' '.repeat(helpPad) + STYLE_BORDER('│'));
     }
 
-    lines.push(chalk.hex(colors.border)('└' + '─'.repeat(panelWidth - 2) + '┘'));
+    lines.push(STYLE_BORDER('└' + '─'.repeat(panelWidth - 2) + '┘'));
 
     return lines;
   }
 
   setPattern(text: string): void {
     this._pattern = text;
+    this._patternLines = text.split('\n');
     this.invalidate();
   }
 
@@ -216,6 +211,7 @@ export class PatternPanel implements Component {
     } else {
       this._pattern = this._originalPattern;
     }
+    this._patternLines = this._pattern.split('\n');
     this._editBuffer = [];
     this._originalPattern = '';
     this._scrollOffset = 0;

@@ -18,11 +18,37 @@ const TYPE_STYLE: Record<MessageType, { symbol: string; color: (s: string) => st
   tool:   { symbol: '⚡', color: chalk.hex(colors.roleTool) },
 };
 
+const SYSTEM_TEXT_COLOR = chalk.hex(colors.textDim);
+const DEFAULT_TEXT_COLOR = chalk.hex(colors.text);
+const EMPTY_HISTORY = [chalk.hex(colors.textMuted)('  No messages yet')];
+
+function makeTypeRender(type: MessageType) {
+  const style = TYPE_STYLE[type];
+  const prefix = ` ${style.symbol} `;
+  const prefixWidth = visibleWidth(prefix);
+  return {
+    prefixWidth,
+    styledPrefix: style.color(prefix),
+    indent: ' '.repeat(prefixWidth),
+    textColor: type === 'system' ? SYSTEM_TEXT_COLOR : DEFAULT_TEXT_COLOR,
+  };
+}
+
+const TYPE_RENDER: Record<MessageType, ReturnType<typeof makeTypeRender>> = {
+  user: makeTypeRender('user'),
+  agent: makeTypeRender('agent'),
+  system: makeTypeRender('system'),
+  error: makeTypeRender('error'),
+  tool: makeTypeRender('tool'),
+};
+
 export class MessageHistory implements Component {
   private _invalidate: (() => void) | null = null;
   private _messages: Message[] = [];
   private _scrollOffset = 0;
   private _streamingIndex = -1;
+  private _lineCache: (string[] | null)[] = [];
+  private _cachedWidth: (number | null)[] = [];
 
   setInvalidate(fn: () => void): void {
     this._invalidate = fn;
@@ -43,18 +69,24 @@ export class MessageHistory implements Component {
 
   addMessage(msg: Message): void {
     this._messages.push(msg);
+    this._lineCache.push(null);
+    this._cachedWidth.push(null);
     this._scrollOffset = 0;
     this.invalidate();
   }
 
   setMessages(msgs: Message[]): void {
     this._messages = msgs.slice();
+    this._lineCache = this._messages.map(() => null);
+    this._cachedWidth = this._messages.map(() => null);
     this._scrollOffset = 0;
     this.invalidate();
   }
 
   clear(): void {
     this._messages = [];
+    this._lineCache = [];
+    this._cachedWidth = [];
     this._scrollOffset = 0;
     this._streamingIndex = -1;
     this.invalidate();
@@ -63,9 +95,12 @@ export class MessageHistory implements Component {
   updateOrAddStreamingMessage(content: string): void {
     if (this._streamingIndex >= 0 && this._streamingIndex < this._messages.length) {
       this._messages[this._streamingIndex] = { type: 'agent', content };
+      this._lineCache[this._streamingIndex] = null;
     } else {
       this._streamingIndex = this._messages.length;
       this._messages.push({ type: 'agent', content });
+      this._lineCache.push(null);
+      this._cachedWidth.push(null);
     }
     this._scrollOffset = 0;
     this.invalidate();
@@ -74,8 +109,11 @@ export class MessageHistory implements Component {
   finalizeStreamingMessage(finalText: string): void {
     if (this._streamingIndex >= 0 && this._streamingIndex < this._messages.length) {
       this._messages[this._streamingIndex] = { type: 'agent', content: finalText };
+      this._lineCache[this._streamingIndex] = null;
     } else {
       this._messages.push({ type: 'agent', content: finalText });
+      this._lineCache.push(null);
+      this._cachedWidth.push(null);
     }
     this._streamingIndex = -1;
     this._scrollOffset = 0;
@@ -83,11 +121,15 @@ export class MessageHistory implements Component {
   }
 
   updateOrAddLastToolMessage(content: string): void {
-    const last = this._messages[this._messages.length - 1];
+    const lastIndex = this._messages.length - 1;
+    const last = this._messages[lastIndex];
     if (last && last.type === 'tool') {
       last.content = content;
+      this._lineCache[lastIndex] = null;
     } else {
       this._messages.push({ type: 'tool', content });
+      this._lineCache.push(null);
+      this._cachedWidth.push(null);
     }
     this._scrollOffset = 0;
     this.invalidate();
@@ -109,31 +151,30 @@ export class MessageHistory implements Component {
 
   private _buildAllLines(contentWidth: number): string[] {
     if (this._messages.length === 0) {
-      return [chalk.hex(colors.textMuted)('  No messages yet')];
+      return EMPTY_HISTORY;
     }
 
     const lines: string[] = [];
 
-    for (const msg of this._messages) {
-      const style = TYPE_STYLE[msg.type];
-      const prefix = ` ${style.symbol} `;
-      const prefixWidth = visibleWidth(prefix);
-
-      const styledPrefix = style.color(prefix);
-      const textColor = msg.type === 'system'
-        ? chalk.hex(colors.textDim)
-        : chalk.hex(colors.text);
-      const content = msg.content;
-
-      const maxContentWidth = Math.max(5, contentWidth - prefixWidth);
-      const wrappedLines = wrapTextWithAnsi(content, maxContentWidth);
-
-      for (let i = 0; i < wrappedLines.length; i++) {
-        const line = wrappedLines[i]!;
-        lines.push((i === 0 ? styledPrefix : ' '.repeat(prefixWidth)) + textColor(line));
+    for (let index = 0; index < this._messages.length; index++) {
+      let messageLines = this._lineCache[index];
+      if (!messageLines || this._cachedWidth[index] !== contentWidth) {
+        messageLines = this._wrapMessage(this._messages[index]!, contentWidth);
+        this._lineCache[index] = messageLines;
+        this._cachedWidth[index] = contentWidth;
       }
+      for (const line of messageLines) lines.push(line);
     }
 
     return lines;
+  }
+
+  private _wrapMessage(msg: Message, contentWidth: number): string[] {
+    const render = TYPE_RENDER[msg.type];
+    const maxContentWidth = Math.max(5, contentWidth - render.prefixWidth);
+    const wrappedLines = wrapTextWithAnsi(msg.content, maxContentWidth);
+    return wrappedLines.map((line, index) =>
+      (index === 0 ? render.styledPrefix : render.indent) + render.textColor(line),
+    );
   }
 }
