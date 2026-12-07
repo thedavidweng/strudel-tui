@@ -23,15 +23,26 @@ function sessionDir(): string {
 
 let sessionDirEnsured = false;
 
+async function ensureSessionDir(): Promise<void> {
+  if (!sessionDirEnsured) {
+    await mkdir(sessionDir(), { recursive: true, mode: 0o700 });
+    sessionDirEnsured = true;
+  }
+}
+
 export class SessionStore {
   static async save(data: SessionData): Promise<void> {
     try {
-      if (!sessionDirEnsured) {
-        await mkdir(sessionDir(), { recursive: true, mode: 0o700 });
-        sessionDirEnsured = true;
-      }
+      await ensureSessionDir();
       const filePath = join(sessionDir(), `${data.id}.json`);
-      await writeFile(filePath, JSON.stringify(data, null, 2), { encoding: 'utf-8', mode: 0o600 });
+      const contents = JSON.stringify(data, null, 2);
+      try {
+        await writeFile(filePath, contents, { encoding: 'utf-8', mode: 0o600 });
+      } catch {
+        sessionDirEnsured = false;
+        await ensureSessionDir();
+        await writeFile(filePath, contents, { encoding: 'utf-8', mode: 0o600 });
+      }
     } catch (err: unknown) {
       console.warn('[SessionStore] Failed to save session:', err instanceof Error ? err.message : err);
     }
