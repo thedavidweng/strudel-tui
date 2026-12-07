@@ -1,6 +1,6 @@
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
 import { PatternLoader } from '../src/engine/PatternLoader';
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, mkdir, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -53,6 +53,15 @@ describe('PatternLoader', () => {
       expect(await loader.loadPattern('with-ext.strudel')).toBe('first');
     });
 
+    test('savePattern recreates a directory removed after the first save', async () => {
+      const dir = join(tempDir, 'removed');
+      const fresh = new PatternLoader(dir);
+      await fresh.savePattern('first', 'a');
+      await rm(dir, { recursive: true, force: true });
+      await fresh.savePattern('second', 'b');
+      expect(await fresh.loadPattern('second')).toBe('b');
+    });
+
     test('savePattern overwrites an existing file', async () => {
       await loader.savePattern('overwrite', 'first');
       await loader.savePattern('overwrite', 'second');
@@ -86,6 +95,15 @@ describe('PatternLoader', () => {
       await writeFile(join(loader.userPatternDir, 'notes.txt'), 'not a pattern');
       const patterns = await loader.listPatterns();
       expect(patterns.find((p) => p.name === 'notes')).toBeUndefined();
+    });
+
+    test('listPatterns follows symlinks to pattern files', async () => {
+      await mkdir(loader.userPatternDir, { recursive: true });
+      const target = join(tempDir, 'linked-target.strudel');
+      await writeFile(target, 's("bd")');
+      await symlink(target, join(loader.userPatternDir, 'linked.strudel'));
+      const patterns = await loader.listPatterns();
+      expect(patterns.find((p) => p.name === 'linked')?.source).toBe('user');
     });
   });
 

@@ -35,18 +35,20 @@ export class Engine {
 
   async getPatternInfo(code: string): Promise<PatternInfo | null> {
     await this.init();
+    // Not cached: patterns are JavaScript evaluated against mutable globals, so
+    // the same source can analyze differently between calls.
     const core = this._core!;
-
     try {
       const cleaned = code.replace(SETCPS_RE, '').trim();
       const { pattern } = await core.evaluate(cleaned || code, transpiler);
       if (!core.isPattern(pattern)) return null;
 
       const haps = pattern.queryArc(0, 1);
-      const onsetHaps = haps.filter((h: any) => h.hasOnset());
-
       const voiceSet = new Set<string>();
-      for (const hap of onsetHaps) {
+      let eventCount = 0;
+      for (const hap of haps) {
+        if (!hap.hasOnset()) continue;
+        eventCount++;
         const v = hap.value;
         if (typeof v === 'object' && v !== null) {
           const name = v.s || v.n || v.note || v.sound || '?';
@@ -57,7 +59,7 @@ export class Engine {
       }
 
       return {
-        eventCount: onsetHaps.length,
+        eventCount,
         voices: voiceSet.size,
         voiceNames: [...voiceSet],
       };

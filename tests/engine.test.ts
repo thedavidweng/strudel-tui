@@ -43,6 +43,12 @@ describe('PatternSyntax', () => {
       const err = result.errors![0];
       expect(err.message).toBeTruthy();
     });
+
+    test('caches repeated validation results', () => {
+      const first = syntax.validate('s("cache test")');
+      const second = syntax.validate('s("cache test")');
+      expect(second).toBe(first);
+    });
   });
 
   describe('generateFromSeed()', () => {
