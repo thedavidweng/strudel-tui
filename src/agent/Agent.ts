@@ -37,12 +37,8 @@ export class Agent {
     this._executor = new ToolExecutor(this._patterns, audio);
     this._keyword = new KeywordAdapter(this._executor, this._patterns);
 
-    const config = new ConfigManager(configOverrides);
-    if (config.isConfigured()) {
-      this._llm = new LLMAdapter(this._executor, this._patterns, config.getAll() as StrudelConfig & { apiKey: string });
-    } else {
-      this._llm = null;
-    }
+    this._llm = null;
+    this._initLLM(configOverrides);
   }
 
   get hasLLM(): boolean {
@@ -55,12 +51,14 @@ export class Agent {
    * without restarting. Pattern state and chat log are preserved.
    */
   reloadConfig(): void {
-    const config = new ConfigManager();
-    if (config.isConfigured()) {
-      this._llm = new LLMAdapter(this._executor, this._patterns, config.getAll() as StrudelConfig & { apiKey: string });
-    } else {
-      this._llm = null;
-    }
+    this._initLLM();
+  }
+
+  private _initLLM(overrides?: Partial<StrudelConfig>): void {
+    const config = new ConfigManager(overrides);
+    this._llm = config.isConfigured()
+      ? new LLMAdapter(this._executor, this._patterns, config.getAll() as StrudelConfig & { apiKey: string })
+      : null;
   }
 
   get currentPattern(): string {

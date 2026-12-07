@@ -27,11 +27,8 @@ export class ToolExecutor {
     switch (name) {
       case 'play_pattern': {
         if (args.code) {
-          const validation = await this._syntax.validate(args.code);
-          if (!validation.valid) {
-            return `Invalid pattern: ${validation.errors?.map(e => e.message).join('; ')}`;
-          }
-          this._patterns.set(args.code);
+          const invalid = this._validateAndSet(args.code, 'Invalid pattern');
+          if (invalid) return invalid;
           return `Pattern set. ${await this._startPlayback(args.code)}`;
         }
         if (!this._patterns.currentPattern.trim()) {
@@ -49,10 +46,7 @@ export class ToolExecutor {
         return 'Playback stopped.';
 
       case 'validate_pattern': {
-        // Syntax-only on purpose: validation must not execute the pattern.
-        // Event/voice analysis (which does evaluate) stays behind the
-        // explicit get_pattern_info tool.
-        const result = await this._syntax.validate(args.code);
+        const result = this._syntax.validate(args.code);
         if (result.valid) {
           return 'Valid pattern.';
         }
@@ -67,31 +61,22 @@ export class ToolExecutor {
 
       case 'edit_pattern': {
         if (args.code) {
-          const validation = await this._syntax.validate(args.code);
-          if (!validation.valid) {
-            return `Invalid pattern: ${validation.errors?.map(e => e.message).join('; ')}`;
-          }
-          this._patterns.set(args.code);
+          const invalid = this._validateAndSet(args.code, 'Invalid pattern');
+          if (invalid) return invalid;
           return `Pattern edited: ${args.code}`;
         }
         const edited = this._patterns.applyEdit(args.instruction ?? '');
         if (edited === this._patterns.currentPattern) {
           return 'Could not apply that edit. Try being more specific or edit the pattern directly.';
         }
-        const validation = await this._syntax.validate(edited);
-        if (!validation.valid) {
-          return `Edit produced invalid pattern: ${validation.errors?.map(e => e.message).join('; ')}`;
-        }
-        this._patterns.set(edited);
+        const invalid = this._validateAndSet(edited, 'Edit produced invalid pattern');
+        if (invalid) return invalid;
         return `Pattern edited: ${edited}`;
       }
 
       case 'set_pattern': {
-        const validation = await this._syntax.validate(args.code);
-        if (!validation.valid) {
-          return `Invalid pattern: ${validation.errors?.map(e => e.message).join('; ')}`;
-        }
-        this._patterns.set(args.code);
+        const invalid = this._validateAndSet(args.code, 'Invalid pattern');
+        if (invalid) return invalid;
         return `Pattern set: ${args.code}`;
       }
 
@@ -131,6 +116,15 @@ export class ToolExecutor {
       default:
         return `Unknown tool: ${name}`;
     }
+  }
+
+  private _validateAndSet(code: string, errorPrefix: string): string | null {
+    const validation = this._syntax.validate(code);
+    if (!validation.valid) {
+      return `${errorPrefix}: ${validation.errors?.map(e => e.message).join('; ')}`;
+    }
+    this._patterns.set(code);
+    return null;
   }
 
   private async _startPlayback(code: string): Promise<string> {

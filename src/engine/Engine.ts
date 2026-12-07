@@ -2,6 +2,7 @@ import { transpiler } from '@strudel/transpiler';
 import { mini, m } from '@strudel/mini';
 
 const SETCPS_RE = /setcps\s*\([^)]*\)\s*;?\s*/g;
+const PATTERN_INFO_CACHE_LIMIT = 32;
 
 export interface PatternInfo {
   eventCount: number;
@@ -13,6 +14,7 @@ export class Engine {
   private _initialized = false;
   private _initPromise: Promise<void> | null = null;
   private _core: typeof import('@strudel/core') | null = null;
+  private _patternInfoCache = new Map<string, PatternInfo>();
 
   async init(): Promise<void> {
     if (this._initialized) return;
@@ -35,18 +37,25 @@ export class Engine {
 
   async getPatternInfo(code: string): Promise<PatternInfo | null> {
     await this.init();
-    const core = this._core!;
+    const cached = this._patternInfoCache.get(code);
+    if (cached) {
+      this._patternInfoCache.delete(code);
+      this._patternInfoCache.set(code, cached);
+      return copyPatternInfo(cached);
+    }
 
+    const core = this._core!;
     try {
       const cleaned = code.replace(SETCPS_RE, '').trim();
       const { pattern } = await core.evaluate(cleaned || code, transpiler);
       if (!core.isPattern(pattern)) return null;
 
       const haps = pattern.queryArc(0, 1);
-      const onsetHaps = haps.filter((h: any) => h.hasOnset());
-
       const voiceSet = new Set<string>();
-      for (const hap of onsetHaps) {
+      let eventCount = 0;
+      for (const hap of haps) {
+        if (!hap.hasOnset()) continue;
+        eventCount++;
         const v = hap.value;
         if (typeof v === 'object' && v !== null) {
           const name = v.s || v.n || v.note || v.sound || '?';
@@ -56,14 +65,24 @@ export class Engine {
         }
       }
 
-      return {
-        eventCount: onsetHaps.length,
+      const info = {
+        eventCount,
         voices: voiceSet.size,
         voiceNames: [...voiceSet],
       };
+      this._patternInfoCache.set(code, info);
+      if (this._patternInfoCache.size > PATTERN_INFO_CACHE_LIMIT) {
+        const oldest = this._patternInfoCache.keys().next().value;
+        if (oldest !== undefined) this._patternInfoCache.delete(oldest);
+      }
+      return copyPatternInfo(info);
     } catch (err: unknown) {
       console.warn('[Engine] getPatternInfo error:', err instanceof Error ? err.message : err);
       return null;
     }
   }
+}
+
+function copyPatternInfo(info: PatternInfo): PatternInfo {
+  return { ...info, voiceNames: [...info.voiceNames] };
 }

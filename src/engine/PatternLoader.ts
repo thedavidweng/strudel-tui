@@ -1,3 +1,4 @@
+import type { Dirent } from 'node:fs';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -30,6 +31,7 @@ const EXT = '.strudel';
 
 export class PatternLoader {
   private _userDir: string;
+  private _dirEnsured = false;
 
   constructor(userDir: string = join(homedir(), '.strudel-tui', 'patterns')) {
     this._userDir = userDir;
@@ -45,20 +47,24 @@ export class PatternLoader {
       entries.set(name, { name, source: 'builtin' });
     }
 
-    let files: string[] = [];
+    let files: Dirent[] = [];
     try {
-      files = await readdir(this._userDir);
+      files = await readdir(this._userDir, { withFileTypes: true });
     } catch {
       // No user pattern directory yet.
     }
     for (const file of files) {
-      if (!file.endsWith(EXT)) continue;
-      const name = file.slice(0, -EXT.length);
-      try {
-        const info = await stat(join(this._userDir, file));
-        if (info.isFile()) entries.set(name, { name, source: 'user' });
-      } catch {
-        // File disappeared between readdir and stat.
+      if (!file.name.endsWith(EXT)) continue;
+      const name = file.name.slice(0, -EXT.length);
+      if (file.isFile()) {
+        entries.set(name, { name, source: 'user' });
+      } else if (file.isSymbolicLink()) {
+        try {
+          const info = await stat(join(this._userDir, file.name));
+          if (info.isFile()) entries.set(name, { name, source: 'user' });
+        } catch {
+          // File disappeared between readdir and stat.
+        }
       }
     }
 
@@ -81,7 +87,10 @@ export class PatternLoader {
   /** Saves a pattern by name into the user pattern directory. */
   async savePattern(name: string, code: string): Promise<void> {
     const safe = validateName(name);
-    await mkdir(this._userDir, { recursive: true, mode: 0o700 });
+    if (!this._dirEnsured) {
+      await mkdir(this._userDir, { recursive: true, mode: 0o700 });
+      this._dirEnsured = true;
+    }
     await writeFile(join(this._userDir, `${safe}${EXT}`), code, 'utf-8');
   }
 }

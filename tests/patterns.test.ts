@@ -1,6 +1,6 @@
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
 import { PatternLoader } from '../src/engine/PatternLoader';
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, mkdir, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -86,6 +86,15 @@ describe('PatternLoader', () => {
       await writeFile(join(loader.userPatternDir, 'notes.txt'), 'not a pattern');
       const patterns = await loader.listPatterns();
       expect(patterns.find((p) => p.name === 'notes')).toBeUndefined();
+    });
+
+    test('listPatterns follows symlinks to pattern files', async () => {
+      await mkdir(loader.userPatternDir, { recursive: true });
+      const target = join(tempDir, 'linked-target.strudel');
+      await writeFile(target, 's("bd")');
+      await symlink(target, join(loader.userPatternDir, 'linked.strudel'));
+      const patterns = await loader.listPatterns();
+      expect(patterns.find((p) => p.name === 'linked')?.source).toBe('user');
     });
   });
 

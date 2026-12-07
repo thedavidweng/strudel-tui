@@ -43,6 +43,12 @@ describe('PatternSyntax', () => {
       const err = result.errors![0];
       expect(err.message).toBeTruthy();
     });
+
+    test('caches repeated validation results', () => {
+      const first = syntax.validate('s("cache test")');
+      const second = syntax.validate('s("cache test")');
+      expect(second).toBe(first);
+    });
   });
 
   describe('generateFromSeed()', () => {
@@ -119,6 +125,15 @@ describe('Engine', () => {
       const info = await engine.getPatternInfo('s("bd*4")');
       expect(info).not.toBeNull();
       expect(info!.eventCount).toBe(4);
+    });
+
+    test('cached results cannot be mutated through voiceNames', async () => {
+      const first = await engine.getPatternInfo('s("bd")');
+      expect(first).not.toBeNull();
+      first!.voiceNames.push('mutated');
+      const second = await engine.getPatternInfo('s("bd")');
+      expect(second!.voiceNames).not.toContain('mutated');
+      expect(second!.voiceNames).toContain('bd');
     });
   });
 });
