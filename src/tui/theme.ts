@@ -48,7 +48,7 @@ const dark: ColorPalette = {
   roleTool: '#D4A24C',
 
   playing: '#5BA86B',
-  stopped: '#D4524C',
+  stopped: '#7A7A7A',
   bpm: '#D4A24C',
   pattern: '#E07C4F',
 };
@@ -74,7 +74,7 @@ const light: ColorPalette = {
   roleTool: '#9A6D00',
 
   playing: '#2E7D32',
-  stopped: '#C62828',
+  stopped: '#666666',
   bpm: '#9A6D00',
   pattern: '#B85C2F',
 };

@@ -34,7 +34,7 @@ const STYLE_MODEL = chalk.hex(colors.textDim);
 const STYLE_MODEL_MISSING = chalk.hex(colors.warning);
 const STYLE_BORDER = chalk.hex(colors.border);
 const STYLE_PLAYING = chalk.hex(colors.playing).bold;
-const STYLE_STOPPED = chalk.hex(colors.stopped).bold;
+const STYLE_STOPPED = chalk.hex(colors.stopped);
 const STYLE_SPINNER = chalk.hex(colors.primary);
 const TITLE = `strudel-tui v${VERSION}`;
 const STYLED_TITLE = STYLE_TITLE(TITLE);
@@ -113,12 +113,12 @@ export class StatusBar implements Component {
     const line1Raw = STYLED_TITLE + ' '.repeat(gap) + styledTip;
     const line1 = truncateToWidth(line1Raw, width);
 
-    const stateLabel = playing ? 'PLAYING' : 'STOPPED';
+    const stateLabel = playing ? 'Playing' : 'Stopped';
     const stateStyled = streaming
       ? STYLE_SPINNER(BRAILLE_DOTS[this._spinTick % BRAILLE_DOTS.length]!)
       : (playing ? STYLE_PLAYING : STYLE_STOPPED)(stateLabel);
 
-    const modeLabel = isConfigured ? '◆ AI' : '◇ keyword';
+    const modeLabel = isConfigured ? 'AI on' : 'AI off';
     const modeStyled = (isConfigured ? STYLE_MODE_CONFIGURED : STYLE_MODE_KEYWORD)(modeLabel);
 
     const modelText = (isConfigured && model)

@@ -303,6 +303,14 @@ describe('render edges', () => {
     expect(text).toContain('playing');
   });
 
+  test('playing label is steady across renders', () => {
+    const panel = new PatternPanel();
+    panel.setPattern('s("bd")');
+    panel.setPlaying(true);
+    const first = panel.render(80)[0];
+    expect(panel.render(80)[0]).toBe(first);
+  });
+
   test('shows an empty pattern placeholder', () => {
     const panel = new PatternPanel();
     const text = panel.render(40).map(stripAnsi).join('\n');

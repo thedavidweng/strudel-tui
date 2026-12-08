@@ -15,7 +15,7 @@ const TYPE_STYLE: Record<MessageType, { symbol: string; color: (s: string) => st
   agent:  { symbol: '◆', color: chalk.hex(colors.text) },
   system: { symbol: '·', color: chalk.hex(colors.textMuted) },
   error:  { symbol: '✗', color: chalk.hex(colors.error) },
-  tool:   { symbol: '⚡', color: chalk.hex(colors.roleTool) },
+  tool:   { symbol: '·', color: chalk.hex(colors.roleTool) },
 };
 
 const SYSTEM_TEXT_COLOR = chalk.hex(colors.textDim);
