@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.4](https://github.com/thedavidweng/strudel-tui/compare/v0.2.3...v0.2.4) (2026-12-09)
+
+
+### Bug Fixes
+
+* **tui:** steady play state, plain tool and AI-mode labels ([#90](https://github.com/thedavidweng/strudel-tui/issues/90)) ([bd1718f](https://github.com/thedavidweng/strudel-tui/commit/bd1718f575cb4dd87e46313c6a9f077e9eef93ec))
+
+
+### Performance
+
+* make SSE parsing linear-time ([#85](https://github.com/thedavidweng/strudel-tui/issues/85)) ([24a2c19](https://github.com/thedavidweng/strudel-tui/commit/24a2c19f9e8e089391b35ab15fe99fe3f313b1f6))
+
+
+### Refactoring
+
+* **tui:** extract InputController, deduplicate InlineConfig/SlashCommandMenu ([#87](https://github.com/thedavidweng/strudel-tui/issues/87)) ([530c741](https://github.com/thedavidweng/strudel-tui/commit/530c7412a24500c3b9c6299cac52878cdf250909))
+
 ## [0.2.3](https://github.com/thedavidweng/strudel-tui/compare/v0.2.2...v0.2.3) (2026-12-04)
 
 
