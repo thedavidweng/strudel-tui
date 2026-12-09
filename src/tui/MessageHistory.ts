@@ -8,6 +8,8 @@ export interface Message {
   type: MessageType;
   content: string;
   timestamp?: number;
+  /** A tool call still waiting for its result. */
+  pending?: boolean;
 }
 
 const TYPE_STYLE: Record<MessageType, { symbol: string; color: (s: string) => string }> = {
@@ -15,7 +17,7 @@ const TYPE_STYLE: Record<MessageType, { symbol: string; color: (s: string) => st
   agent:  { symbol: '◆', color: chalk.hex(colors.text) },
   system: { symbol: '·', color: chalk.hex(colors.textMuted) },
   error:  { symbol: '✗', color: chalk.hex(colors.error) },
-  tool:   { symbol: '⚡', color: chalk.hex(colors.roleTool) },
+  tool:   { symbol: '·', color: chalk.hex(colors.roleTool) },
 };
 
 const SYSTEM_TEXT_COLOR = chalk.hex(colors.textDim);
@@ -118,6 +120,26 @@ export class MessageHistory implements Component {
     this._streamingIndex = -1;
     this._scrollOffset = 0;
     this.invalidate();
+  }
+
+  /**
+   * Replace the newest tool call still waiting for its result, even when other
+   * messages (such as a backend log line) were added after it. Appends when no
+   * call is pending.
+   */
+  resolvePendingToolMessage(content: string): void {
+    for (let i = this._messages.length - 1; i >= 0; i--) {
+      const msg = this._messages[i];
+      if (msg.type === 'tool' && msg.pending) {
+        msg.content = content;
+        msg.pending = false;
+        this._lineCache[i] = null;
+        this._scrollOffset = 0;
+        this.invalidate();
+        return;
+      }
+    }
+    this.addMessage({ type: 'tool', content });
   }
 
   updateOrAddLastToolMessage(content: string): void {

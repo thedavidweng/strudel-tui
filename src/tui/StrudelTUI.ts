@@ -40,6 +40,20 @@ type ConfigPanelMode = 'config' | 'provider' | null;
 const CHROME_GUTTER = 1;
 const DEFAULT_PATTERN = `// Start typing your Strudel pattern here\nd1 $ s "bd sn"`;
 
+// What each agent tool call looks like in the chat while it runs.
+const TOOL_LABELS: Record<string, string> = {
+  play_pattern: 'Starting playback',
+  stop_playback: 'Stopping playback',
+  validate_pattern: 'Checking the pattern',
+  generate_pattern: 'Writing a pattern',
+  edit_pattern: 'Editing the pattern',
+  set_pattern: 'Updating the pattern',
+  get_pattern_info: 'Reading the pattern',
+  list_patterns: 'Listing saved patterns',
+  load_pattern: 'Loading a pattern',
+  save_pattern: 'Saving the pattern',
+};
+
 export class StrudelTUI implements InputHost {
   private readonly agent: Agent;
   private readonly audio: AudioController;
@@ -206,12 +220,11 @@ export class StrudelTUI implements InputHost {
   private renderWelcome(): void {
     const isConfigured = this.agent.hasLLM;
 
-    // matching Kimi Code style
     if (isConfigured) {
-      this.addMessage('system', '◆ AI agent ready — type a message or send /help for commands');
+      this.addMessage('system', 'Type a message to ask the AI, or send /help for commands');
     } else {
-      this.addMessage('system', '◇ Keyword mode — no AI provider configured');
-      this.addMessage('system', '  Send /config to set up AI, or /help for commands');
+      this.addMessage('system', 'No AI provider set: simple words like "play" or "stop" still work');
+      this.addMessage('system', '  Send /config to add one, or /help for commands');
     }
   }
 
@@ -462,10 +475,15 @@ export class StrudelTUI implements InputHost {
         this.messageHistory.updateOrAddStreamingMessage(this.streamingText + '▌');
         break;
       case 'tool_call':
-        this.addMessage('tool', `▸ ${event.name}`);
+        this.messageHistory.addMessage({
+          type: 'tool',
+          content: `${Object.hasOwn(TOOL_LABELS, event.name) ? TOOL_LABELS[event.name] : 'Working'}...`,
+          pending: true,
+        });
+        this.tui.requestRender();
         break;
       case 'tool_result':
-        this.messageHistory.updateOrAddLastToolMessage(`▸ ${event.name} → ${event.result}`);
+        this.messageHistory.resolvePendingToolMessage(event.result);
         break;
       case 'done':
         if (!this.streamingError) {
@@ -573,7 +591,7 @@ export class StrudelTUI implements InputHost {
       });
       this.addMessage(
         'system',
-        configured ? '◆ Configuration saved · AI agent ready' : 'Configuration saved',
+        configured ? 'Configuration saved. AI is on.' : 'Configuration saved',
       );
     } else {
       this.addMessage('system', 'Configuration cancelled');

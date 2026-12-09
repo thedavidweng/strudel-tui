@@ -88,6 +88,17 @@ describe('MessageHistory rendering', () => {
     expect(history.render(60).map(stripAnsi).join('\n')).toContain('tool two');
   });
 
+  test('a tool result replaces its pending call after an intervening log line', () => {
+    const history = new MessageHistory();
+    history.addMessage({ type: 'tool', content: 'Stopping playback...', pending: true });
+    history.addMessage({ type: 'system', content: 'audio backend stopped' });
+    history.resolvePendingToolMessage('Playback stopped');
+    const text = history.render(60).map(stripAnsi).join('\n');
+    expect(text).toContain('Playback stopped');
+    expect(text).not.toContain('Stopping playback...');
+    expect(text).toContain('audio backend stopped');
+  });
+
   test('setMessages replaces contents and cache shape', () => {
     const history = new MessageHistory();
     history.addMessage({ type: 'user', content: 'old' });

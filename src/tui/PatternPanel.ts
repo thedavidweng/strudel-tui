@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import { Component, visibleWidth, truncateToWidth, decodeKittyPrintable, Key, matchesKey } from '@earendil-works/pi-tui';
-import { colors, BRAILLE_DOTS } from './theme.js';
+import { colors } from './theme.js';
 
 const KNOWN_FUNCTIONS = new Set([
   's', 'sound', 'note', 'freq', 'gain', 'pan', 'speed', 'crush',
@@ -72,7 +72,6 @@ export class PatternPanel implements Component {
   private _pattern = '';
   private _patternLines = [''];
   private _playing = false;
-  private _spinTick = 0;
 
   private _editMode = false;
   private _cursorLine = 0;
@@ -90,14 +89,12 @@ export class PatternPanel implements Component {
     const panelWidth = Math.max(20, width);
 
     const modeLabel = this._editMode ? ' editing ' : '';
-    const playingLabel = this._playing
-      ? STYLE_PLAYING(` ${BRAILLE_DOTS[this._spinTick % BRAILLE_DOTS.length]} playing `)
-      : STYLE_STOPPED(' stopped ');
-    if (this._playing) this._spinTick++;
+    const playingText = this._playing ? ' ▶ playing ' : ' stopped ';
+    const playingLabel = (this._playing ? STYLE_PLAYING : STYLE_STOPPED)(playingText);
 
     const titleText = ' Pattern Editor ';
     const titleVis = visibleWidth(titleText);
-    const playingVis = visibleWidth(this._playing ? ` ${BRAILLE_DOTS[0]} playing ` : ' stopped ');
+    const playingVis = visibleWidth(playingText);
     const modeVis = this._editMode ? visibleWidth(modeLabel) : 0;
     const borderVis = 2;
     const gap = 1;
