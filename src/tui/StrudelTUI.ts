@@ -475,10 +475,15 @@ export class StrudelTUI implements InputHost {
         this.messageHistory.updateOrAddStreamingMessage(this.streamingText + '▌');
         break;
       case 'tool_call':
-        this.addMessage('tool', `${TOOL_LABELS[event.name] ?? 'Working'}...`);
+        this.messageHistory.addMessage({
+          type: 'tool',
+          content: `${Object.hasOwn(TOOL_LABELS, event.name) ? TOOL_LABELS[event.name] : 'Working'}...`,
+          pending: true,
+        });
+        this.tui.requestRender();
         break;
       case 'tool_result':
-        this.messageHistory.updateOrAddLastToolMessage(event.result);
+        this.messageHistory.resolvePendingToolMessage(event.result);
         break;
       case 'done':
         if (!this.streamingError) {
