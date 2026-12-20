@@ -451,7 +451,9 @@ export class StrudelTUI implements InputHost {
         }
         // response.pattern reflects a change the pattern service already owns,
         // so comparing against it would never fire — refresh the panel directly.
-        if (response.pattern) {
+        // undefined means the action carried no pattern; an empty string is
+        // still a real pattern state (e.g. redoing into a cleared edit).
+        if (response.pattern !== undefined) {
           this.patternPanel.setPattern(response.pattern);
         }
         if (response.action === 'play') void this.handlePlay();
@@ -489,7 +491,7 @@ export class StrudelTUI implements InputHost {
             this.messageHistory.finalizeStreamingMessage(finalText);
           }
         }
-        if (event.response.pattern) {
+        if (event.response.pattern !== undefined) {
           this.patternPanel.setPattern(event.response.pattern);
         }
         break;
