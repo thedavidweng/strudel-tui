@@ -83,26 +83,16 @@ describe('ConfigManager.setMany', () => {
     expect(cm.get('apiKey')).toBe('k');
   });
 
-  test('writes the config file exactly once', async () => {
-    const { mock } = await import('bun:test');
-    const fs = await import('node:fs');
-    const realWrite = fs.writeFileSync;
+  test('writes the config file exactly once', () => {
+    const fs = require('node:fs') as typeof import('node:fs');
     let writes = 0;
-    mock.module('node:fs', () => ({
-      ...fs,
-      writeFileSync: (...args: unknown[]) => {
-        if (String(args[0]).includes('config.json')) writes++;
-        return (realWrite as (...a: unknown[]) => unknown)(...args);
-      },
-    }));
-    try {
-      const { ConfigManager: CM } = await import('../src/config/ConfigManager');
-      const cm = new CM({ apiKey: 'k' });
-      cm.setMany({ apiKey: 'k2', baseUrl: 'https://y.test/v1', model: 'm-y' });
-      expect(writes).toBe(1);
-    } finally {
-      mock.restore();
-    }
+    const countingWrite: typeof fs.writeFileSync = (path: unknown, ...rest: unknown[]) => {
+      if (String(path).includes('config.json')) writes++;
+      return (fs.writeFileSync as (...a: unknown[]) => unknown)(path, ...rest) as never;
+    };
+    const cm = new ConfigManager({ apiKey: 'k' }, { writeFileSync: countingWrite });
+    cm.setMany({ apiKey: 'k2', baseUrl: 'https://y.test/v1', model: 'm-y' });
+    expect(writes).toBe(1);
   });
 
   test('undefined values are filtered out', () => {
