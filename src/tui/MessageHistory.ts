@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import { Component, wrapTextWithAnsi, visibleWidth } from '@earendil-works/pi-tui';
 import { colors } from './theme.js';
+import { TranscriptLines } from './render/TranscriptLines.js';
 
 export type MessageType = 'user' | 'agent' | 'system' | 'error' | 'tool';
 
@@ -44,13 +45,85 @@ const TYPE_RENDER: Record<MessageType, ReturnType<typeof makeTypeRender>> = {
   tool: makeTypeRender('tool'),
 };
 
+interface StreamWrapState {
+  content: string;
+  width: number;
+  rawLines: string[];
+  tailSrc: string;
+  tailLen: number;
+}
+
+let streamWrap: StreamWrapState | null = null;
+
+function isSimpleText(text: string): boolean {
+  return !text.includes('\x1b') && !text.includes('\n') && !text.includes('\r');
+}
+
+function splitTailSource(src: string, lastLine: string): string | null {
+  if (lastLine.length === 0) return null;
+  let end = src.length;
+  while (end > 0 && /\s/.test(src[end - 1]!)) end--;
+  const base = src.slice(0, end);
+  if (!base.endsWith(lastLine)) return null;
+  const pos = end - lastLine.length;
+  if (pos > 0 && !/\s/.test(src[pos - 1]!)) return null;
+  return src.slice(pos);
+}
+
+function wrapContentRaw(content: string, width: number): string[] {
+  const prev = streamWrap;
+  let prefix: string[] = [];
+  let tailLines: string[];
+  let regionSrc: string;
+
+  if (
+    prev &&
+    prev.width === width &&
+    content.length > prev.content.length &&
+    content.startsWith(prev.content) &&
+    isSimpleText(content)
+  ) {
+    const committed = prev.rawLines.length - prev.tailLen;
+    prefix = committed > 0 ? prev.rawLines.slice(0, committed) : [];
+    regionSrc = prev.tailSrc + content.slice(prev.content.length);
+    tailLines = wrapTextWithAnsi(regionSrc, width);
+    if (prefix.length > 0) {
+      tailLines = tailLines.map((line) => line.trimEnd());
+    }
+  } else {
+    regionSrc = content;
+    tailLines = wrapTextWithAnsi(content, width);
+  }
+
+  const rawLines = prefix.concat(tailLines);
+  const lastLine = tailLines[tailLines.length - 1]!;
+  let tailSrc = regionSrc;
+  let tailLen = tailLines.length;
+  if (isSimpleText(content)) {
+    const tight = splitTailSource(regionSrc, lastLine);
+    if (tight !== null) {
+      tailSrc = tight;
+      tailLen = 1;
+    }
+  }
+  streamWrap = { content, width, rawLines, tailSrc, tailLen };
+  return rawLines;
+}
+
+function wrapMessage(msg: Message, contentWidth: number): string[] {
+  const render = TYPE_RENDER[msg.type];
+  const maxContentWidth = Math.max(5, contentWidth - render.prefixWidth);
+  const wrappedLines = wrapContentRaw(msg.content, maxContentWidth);
+  return wrappedLines.map((line, index) =>
+    (index === 0 ? render.styledPrefix : render.indent) + render.textColor(line),
+  );
+}
+
 export class MessageHistory implements Component {
   private _invalidate: (() => void) | null = null;
-  private _messages: Message[] = [];
+  private readonly _transcript = new TranscriptLines<Message>(wrapMessage);
   private _scrollOffset = 0;
   private _streamingIndex = -1;
-  private _lineCache: (string[] | null)[] = [];
-  private _cachedWidth: (number | null)[] = [];
 
   setInvalidate(fn: () => void): void {
     this._invalidate = fn;
@@ -58,10 +131,14 @@ export class MessageHistory implements Component {
 
   render(width: number, height?: number): string[] {
     const contentWidth = Math.max(10, width - 2);
-    const allLines = this._buildAllLines(contentWidth);
+    if (this._transcript.length === 0) {
+      return EMPTY_HISTORY;
+    }
+
+    const allLines = this._transcript.lines(contentWidth);
 
     if (!height || height <= 0 || allLines.length <= height) {
-      return allLines;
+      return allLines.slice();
     }
 
     const end = allLines.length - this._scrollOffset;
@@ -70,52 +147,40 @@ export class MessageHistory implements Component {
   }
 
   addMessage(msg: Message): void {
-    this._messages.push(msg);
-    this._lineCache.push(null);
-    this._cachedWidth.push(null);
+    this._transcript.append(msg);
     this._scrollOffset = 0;
     this.invalidate();
   }
 
   setMessages(msgs: Message[]): void {
-    this._messages = msgs.slice();
-    this._lineCache = this._messages.map(() => null);
-    this._cachedWidth = this._messages.map(() => null);
+    this._transcript.setAll(msgs);
     this._scrollOffset = 0;
     this.invalidate();
   }
 
   clear(): void {
-    this._messages = [];
-    this._lineCache = [];
-    this._cachedWidth = [];
+    this._transcript.clear();
     this._scrollOffset = 0;
     this._streamingIndex = -1;
     this.invalidate();
   }
 
   updateOrAddStreamingMessage(content: string): void {
-    if (this._streamingIndex >= 0 && this._streamingIndex < this._messages.length) {
-      this._messages[this._streamingIndex] = { type: 'agent', content };
-      this._lineCache[this._streamingIndex] = null;
+    if (this._streamingIndex >= 0 && this._streamingIndex < this._transcript.length) {
+      this._transcript.updateAt(this._streamingIndex, { type: 'agent', content });
     } else {
-      this._streamingIndex = this._messages.length;
-      this._messages.push({ type: 'agent', content });
-      this._lineCache.push(null);
-      this._cachedWidth.push(null);
+      this._streamingIndex = this._transcript.length;
+      this._transcript.append({ type: 'agent', content });
     }
     this._scrollOffset = 0;
     this.invalidate();
   }
 
   finalizeStreamingMessage(finalText: string): void {
-    if (this._streamingIndex >= 0 && this._streamingIndex < this._messages.length) {
-      this._messages[this._streamingIndex] = { type: 'agent', content: finalText };
-      this._lineCache[this._streamingIndex] = null;
+    if (this._streamingIndex >= 0 && this._streamingIndex < this._transcript.length) {
+      this._transcript.updateAt(this._streamingIndex, { type: 'agent', content: finalText });
     } else {
-      this._messages.push({ type: 'agent', content: finalText });
-      this._lineCache.push(null);
-      this._cachedWidth.push(null);
+      this._transcript.append({ type: 'agent', content: finalText });
     }
     this._streamingIndex = -1;
     this._scrollOffset = 0;
@@ -128,12 +193,10 @@ export class MessageHistory implements Component {
    * call is pending.
    */
   resolvePendingToolMessage(content: string): void {
-    for (let i = this._messages.length - 1; i >= 0; i--) {
-      const msg = this._messages[i];
+    for (let i = this._transcript.length - 1; i >= 0; i--) {
+      const msg = this._transcript.at(i)!;
       if (msg.type === 'tool' && msg.pending) {
-        msg.content = content;
-        msg.pending = false;
-        this._lineCache[i] = null;
+        this._transcript.updateAt(i, { ...msg, content, pending: false });
         this._scrollOffset = 0;
         this.invalidate();
         return;
@@ -143,15 +206,12 @@ export class MessageHistory implements Component {
   }
 
   updateOrAddLastToolMessage(content: string): void {
-    const lastIndex = this._messages.length - 1;
-    const last = this._messages[lastIndex];
+    const lastIndex = this._transcript.length - 1;
+    const last = this._transcript.at(lastIndex);
     if (last && last.type === 'tool') {
-      last.content = content;
-      this._lineCache[lastIndex] = null;
+      this._transcript.updateAt(lastIndex, { ...last, content });
     } else {
-      this._messages.push({ type: 'tool', content });
-      this._lineCache.push(null);
-      this._cachedWidth.push(null);
+      this._transcript.append({ type: 'tool', content });
     }
     this._scrollOffset = 0;
     this.invalidate();
@@ -169,34 +229,5 @@ export class MessageHistory implements Component {
 
   invalidate(): void {
     this._invalidate?.();
-  }
-
-  private _buildAllLines(contentWidth: number): string[] {
-    if (this._messages.length === 0) {
-      return EMPTY_HISTORY;
-    }
-
-    const lines: string[] = [];
-
-    for (let index = 0; index < this._messages.length; index++) {
-      let messageLines = this._lineCache[index];
-      if (!messageLines || this._cachedWidth[index] !== contentWidth) {
-        messageLines = this._wrapMessage(this._messages[index]!, contentWidth);
-        this._lineCache[index] = messageLines;
-        this._cachedWidth[index] = contentWidth;
-      }
-      for (const line of messageLines) lines.push(line);
-    }
-
-    return lines;
-  }
-
-  private _wrapMessage(msg: Message, contentWidth: number): string[] {
-    const render = TYPE_RENDER[msg.type];
-    const maxContentWidth = Math.max(5, contentWidth - render.prefixWidth);
-    const wrappedLines = wrapTextWithAnsi(msg.content, maxContentWidth);
-    return wrappedLines.map((line, index) =>
-      (index === 0 ? render.styledPrefix : render.indent) + render.textColor(line),
-    );
   }
 }

@@ -1,5 +1,5 @@
 {
   "entry": [
-    "bench/audio-assets.ts"
+    "bench/**/*.ts"
   ]
 }
