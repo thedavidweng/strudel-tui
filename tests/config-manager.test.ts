@@ -72,3 +72,43 @@ describe('ConfigManager', () => {
     expect(cm.get('model')).toBe('m2');
   });
 });
+
+describe('ConfigManager.setMany', () => {
+  test('applies all keys and they are readable afterwards', () => {
+    const cm = new ConfigManager({ apiKey: 'k' });
+    cm.setMany({ baseUrl: 'https://x.test/v1', model: 'm-x', temperature: 0.2 });
+    expect(cm.get('baseUrl')).toBe('https://x.test/v1');
+    expect(cm.get('model')).toBe('m-x');
+    expect(cm.get('temperature')).toBe(0.2);
+    expect(cm.get('apiKey')).toBe('k');
+  });
+
+  test('writes the config file exactly once', async () => {
+    const { mock } = await import('bun:test');
+    const fs = await import('node:fs');
+    const realWrite = fs.writeFileSync;
+    let writes = 0;
+    mock.module('node:fs', () => ({
+      ...fs,
+      writeFileSync: (...args: unknown[]) => {
+        if (String(args[0]).includes('config.json')) writes++;
+        return (realWrite as (...a: unknown[]) => unknown)(...args);
+      },
+    }));
+    try {
+      const { ConfigManager: CM } = await import('../src/config/ConfigManager');
+      const cm = new CM({ apiKey: 'k' });
+      cm.setMany({ apiKey: 'k2', baseUrl: 'https://y.test/v1', model: 'm-y' });
+      expect(writes).toBe(1);
+    } finally {
+      mock.restore();
+    }
+  });
+
+  test('undefined values are filtered out', () => {
+    const cm = new ConfigManager({ apiKey: 'k', model: 'keep' });
+    cm.setMany({ model: undefined, baseUrl: 'https://z.test/v1' });
+    expect(cm.get('model')).toBe('keep');
+    expect(cm.get('baseUrl')).toBe('https://z.test/v1');
+  });
+});

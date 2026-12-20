@@ -38,7 +38,7 @@ describe('BrowserBridge', () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain('Enable audio');
-    expect(html).toContain('@strudel/web');
+    expect(html).toContain('strudel-web.js');
   });
 
   test('rejects a websocket without the token', async () => {
@@ -182,4 +182,34 @@ describe('BrowserBridge', () => {
     expect(err).toEqual({ type: 'error', error: 'bad pattern' });
     ws.close();
   });
+});
+
+describe('BrowserBridge vendor asset route', () => {
+  test('serves the pinned engine script locally with verified SHA-384', async () => {
+    const bridge = new BrowserBridge(() => {});
+    bridge.start();
+    try {
+      const res = await fetch(bridge.url.replace(/\/$/, '') + '/vendor/strudel-web.js');
+      expect(res.status).toBe(200);
+      expect(res.headers.get('Content-Type')).toContain('javascript');
+      const body = Buffer.from(await res.arrayBuffer());
+      const { verifySri } = await import('../src/audio/VendorAssetCache');
+      expect(verifySri(body)).toBe(true);
+    } finally {
+      bridge.shutdown();
+    }
+  });
+
+  test('bridge page references the local vendor path instead of the CDN', async () => {
+    const bridge = new BrowserBridge(() => {});
+    bridge.start();
+    try {
+      const html = await (await fetch(bridge.url)).text();
+      expect(html).toContain('/vendor/strudel-web.js');
+      expect(html).not.toContain('https://unpkg.com');
+      expect(html).toContain('integrity="sha384-');
+    } finally {
+      bridge.shutdown();
+    }
+  }, 15000);
 });

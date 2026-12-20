@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 
@@ -44,6 +44,17 @@ export class ConfigManager {
     this.save();
   }
 
+  /**
+   * Applies several keys in one batched, atomic write: the config file is
+   * written exactly once (temp file + rename), so a wizard saving three
+   * keys costs one disk write instead of three and can never leave a
+   * half-updated file behind after a crash.
+   */
+  setMany(entries: Partial<StrudelConfig>): void {
+    this.config = { ...this.config, ...this._filterUndefined(entries as StrudelConfig) };
+    this.save();
+  }
+
   isConfigured(): boolean {
     return !!this.config.apiKey && this.config.apiKey.length > 0;
   }
@@ -64,10 +75,12 @@ export class ConfigManager {
     if (!existsSync(CONFIG_DIR)) {
       mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
     }
-    writeFileSync(CONFIG_FILE, JSON.stringify(this.config, null, 2), {
+    const tmp = `${CONFIG_FILE}.tmp`;
+    writeFileSync(tmp, JSON.stringify(this.config, null, 2), {
       encoding: 'utf-8',
       mode: 0o600,
     });
+    renameSync(tmp, CONFIG_FILE);
   }
 
   private _filterUndefined(obj: StrudelConfig): StrudelConfig {

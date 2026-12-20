@@ -1,4 +1,5 @@
 import { BrowserBridge } from './BrowserBridge.js';
+import { webviewEnginePage, cdnEngineScriptTag } from './EnginePage.js';
 
 /**
  * Playback outcome: 'playing' means sound is (or is about to be) running;
@@ -17,46 +18,8 @@ type ControllerState =
   | { tag: 'ready'; backend: Backend }
   | { tag: 'error'; message: string };
 
-const ENGINE_HTML = `<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"><title>strudel-tui engine</title></head>
-<body>
-<script src="https://unpkg.com/@strudel/web@1.2.6/dist/index.js" integrity="sha384-6SxFGprJU+pzaOgfaK+HU0ILOMhDKJ6O5uAExCh2wD/WtS5I4xa2cKZpaUuozLlq" crossorigin="anonymous"></script>
-<script>
-  (async function() {
-    try {
-      await initStrudel();
-      window.evaluatePattern = async function(code) {
-        try {
-          const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
-          const fn = new AsyncFunction(code);
-          await fn();
-          return { ok: true };
-        } catch (err) {
-          return { ok: false, error: String(err.message || err) };
-        }
-      };
-      window.stopPlayback = async function() {
-        try {
-          if (typeof hush === 'function') {
-            hush();
-          }
-          return { ok: true };
-        } catch (err) {
-          return { ok: false, error: String(err.message || err) };
-        }
-      };
-      window.__strudelReady = true;
-    } catch (err) {
-      window.__strudelReady = false;
-      window.__strudelError = String(err.message || err);
-    }
-  })();
-</script>
-</body>
-</html>`;
-
-const ENGINE_DATA_URI = 'data:text/html;base64,' + Buffer.from(ENGINE_HTML).toString('base64');
+const ENGINE_DATA_URI =
+  'data:text/html;base64,' + Buffer.from(webviewEnginePage(cdnEngineScriptTag())).toString('base64');
 
 export class AudioController {
   private _state: ControllerState = { tag: 'idle' };
