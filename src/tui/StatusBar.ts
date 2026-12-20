@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import { Component, visibleWidth, truncateToWidth } from '@earendil-works/pi-tui';
 import { colors, BRAILLE_DOTS } from './theme.js';
+import { FrameCache } from './render/FrameCache.js';
 import { VERSION } from '../version.js';
 
 const TOOLBAR_TIPS: string[] = [
@@ -55,8 +56,7 @@ export class StatusBar implements Component {
   private _spinTick = 0;
   private _tipIdx = 0;
   private _lastTipTime = Date.now();
-  private _renderCacheKey = '';
-  private _renderCacheLines: string[] | null = null;
+  private readonly _frameCache = new FrameCache();
 
   constructor(props: StatusBarProps) {
     this._props = { streaming: false, ...props };
@@ -99,9 +99,8 @@ export class StatusBar implements Component {
       this._spinTick,
       this._tipIdx,
     ].join('\u001f');
-    if (cacheKey === this._renderCacheKey && this._renderCacheLines) {
-      return this._renderCacheLines.slice();
-    }
+    const cached = this._frameCache.lookup(cacheKey);
+    if (cached) return cached;
 
     const isConfigured = mode === 'llm';
     const tips = isConfigured ? TOOLBAR_TIPS : SETUP_TIPS;
@@ -130,8 +129,6 @@ export class StatusBar implements Component {
 
     const line3 = STYLE_BORDER('─'.repeat(width));
 
-    this._renderCacheKey = cacheKey;
-    this._renderCacheLines = [line1, line2, line3];
-    return this._renderCacheLines.slice();
+    return this._frameCache.store(cacheKey, [line1, line2, line3]);
   }
 }

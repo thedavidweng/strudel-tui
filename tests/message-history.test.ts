@@ -5,13 +5,20 @@ function stripAnsi(s: string): string {
   return s.replace(new RegExp('\\u001b\\[[0-9;]*m', 'g'), '');
 }
 
-type CacheShape = {
-  _lineCache: (string[] | null)[];
-  _cachedWidth: (number | null)[];
+type TranscriptShape = {
+  _transcript: {
+    length: number;
+    lines(width: number): string[];
+    _caches: Map<number, { wrapped: (string[] | null)[] }>;
+  };
 };
 
-function caches(history: MessageHistory): CacheShape {
-  return history as unknown as CacheShape;
+function transcript(history: MessageHistory): TranscriptShape['_transcript'] {
+  return (history as unknown as TranscriptShape)._transcript;
+}
+
+function widthCache(history: MessageHistory, width: number) {
+  return transcript(history)._caches.get(width)!;
 }
 
 describe('MessageHistory rendering', () => {
@@ -33,28 +40,29 @@ describe('MessageHistory rendering', () => {
     history.clear();
     const text = history.render(40).map(stripAnsi).join('\n');
     expect(text).toContain('No messages yet');
-    expect(caches(history)._lineCache).toHaveLength(0);
+    expect(transcript(history).length).toBe(0);
   });
 
   test('repeated renders at one width reuse per-message lines', () => {
     const history = new MessageHistory();
     history.addMessage({ type: 'agent', content: 'cached content ' + 'x'.repeat(100) });
     const first = history.render(50);
-    const cached = caches(history)._lineCache[0];
+    const cached = widthCache(history, 48).wrapped[0];
     const second = history.render(50);
     expect(second).toEqual(first);
-    expect(caches(history)._lineCache[0]).toBe(cached);
+    expect(widthCache(history, 48).wrapped[0]).toBe(cached);
   });
 
   test('changing width invalidates through width-specific wrapping', () => {
     const history = new MessageHistory();
     history.addMessage({ type: 'agent', content: 'width dependent ' + 'x'.repeat(100) });
     history.render(80);
-    const wide = caches(history)._lineCache[0];
+    const wide = widthCache(history, 78).wrapped[0];
     history.render(30);
-    const narrow = caches(history)._lineCache[0];
+    const narrow = widthCache(history, 28).wrapped[0];
     expect(narrow).not.toBe(wide);
-    expect(caches(history)._cachedWidth[0]).toBe(28);
+    expect(wide).toBeDefined();
+    expect(wide!.length).not.toBe(narrow!.length);
   });
 
   test('streaming updates invalidate only the streaming message cache', () => {
@@ -62,16 +70,13 @@ describe('MessageHistory rendering', () => {
     history.addMessage({ type: 'user', content: 'first' });
     history.updateOrAddStreamingMessage('partial');
     history.render(60);
-    const userCache = caches(history)._lineCache[0];
-    const streamCache = caches(history)._lineCache[1];
+    const userCache = widthCache(history, 58).wrapped[0];
+    const streamCache = widthCache(history, 58).wrapped[1];
 
     history.updateOrAddStreamingMessage('partial plus more');
-    expect(caches(history)._lineCache[0]).toBe(userCache);
-    expect(caches(history)._lineCache[1]).toBeNull();
-
     history.render(60);
-    expect(caches(history)._lineCache[0]).toBe(userCache);
-    expect(caches(history)._lineCache[1]).not.toBe(streamCache);
+    expect(widthCache(history, 58).wrapped[0]).toBe(userCache);
+    expect(widthCache(history, 58).wrapped[1]).not.toBe(streamCache);
     expect(history.render(60).map(stripAnsi).join('\n')).toContain('partial plus more');
   });
 
@@ -80,11 +85,11 @@ describe('MessageHistory rendering', () => {
     history.addMessage({ type: 'agent', content: 'answer' });
     history.updateOrAddLastToolMessage('tool one');
     history.render(60);
-    const agentCache = caches(history)._lineCache[0];
+    const agentCache = widthCache(history, 58).wrapped[0];
 
     history.updateOrAddLastToolMessage('tool two');
-    expect(caches(history)._lineCache[0]).toBe(agentCache);
-    expect(caches(history)._lineCache[1]).toBeNull();
+    history.render(60);
+    expect(widthCache(history, 58).wrapped[0]).toBe(agentCache);
     expect(history.render(60).map(stripAnsi).join('\n')).toContain('tool two');
   });
 
@@ -106,7 +111,8 @@ describe('MessageHistory rendering', () => {
       { type: 'system', content: 'one' },
       { type: 'error', content: 'two' },
     ]);
-    expect(caches(history)._lineCache).toEqual([null, null]);
+    expect(transcript(history).length).toBe(2);
+    expect(transcript(history)._caches.size).toBe(0);
     const text = history.render(60).map(stripAnsi).join('\n');
     expect(text).toContain('one');
     expect(text).toContain('two');

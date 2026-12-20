@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import { Component, visibleWidth, truncateToWidth, decodeKittyPrintable, Key, matchesKey } from '@earendil-works/pi-tui';
 import { colors } from './theme.js';
+import { PatternFrame } from './render/PatternFrame.js';
 
 const KNOWN_FUNCTIONS = new Set([
   's', 'sound', 'note', 'freq', 'gain', 'pan', 'speed', 'crush',
@@ -79,12 +80,27 @@ export class PatternPanel implements Component {
   private _editBuffer: string[] = [];
   private _originalPattern = '';
   private _scrollOffset = 0;
+  private _patternRev = 0;
+  private readonly _frame = new PatternFrame();
 
   setInvalidate(fn: () => void): void {
     this._invalidate = fn;
   }
 
   render(width: number, height?: number): string[] {
+    return this._frame.render({
+      width,
+      height: height ?? 20,
+      playing: this._playing,
+      editMode: this._editMode,
+      patternRev: this._patternRev,
+      cursorLine: this._cursorLine,
+      cursorCol: this._cursorCol,
+      scrollOffset: this._scrollOffset,
+    }, () => this.renderFrame(width, height));
+  }
+
+  private renderFrame(width: number, height?: number): string[] {
     const lines: string[] = [];
     const panelWidth = Math.max(20, width);
 
@@ -307,6 +323,7 @@ export class PatternPanel implements Component {
   }
 
   invalidate(): void {
+    this._patternRev++;
     this._invalidate?.();
   }
 }
