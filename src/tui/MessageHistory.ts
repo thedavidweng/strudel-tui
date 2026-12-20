@@ -76,16 +76,29 @@ function wrapContentRaw(content: string, width: number): string[] {
   let tailLines: string[];
   let regionSrc: string;
 
-  if (
-    prev &&
-    prev.width === width &&
-    content.length > prev.content.length &&
-    content.startsWith(prev.content) &&
-    isSimpleText(content)
-  ) {
+  let extensionDelta: string | null = null;
+  if (prev && prev.width === width && isSimpleText(content)) {
+    if (content.length > prev.content.length && content.startsWith(prev.content)) {
+      extensionDelta = prev.tailSrc + content.slice(prev.content.length);
+    } else if (prev.content.length >= 1) {
+      // Streaming renderers often append a trailing cursor (e.g. '▌') that is
+      // overwritten by the next chunk: tolerate one trailing cursor char.
+      const base = prev.content.slice(0, -1);
+      const cursor = prev.content[prev.content.length - 1]!;
+      if (
+        content.length > base.length &&
+        content.startsWith(base) &&
+        prev.tailSrc.endsWith(cursor)
+      ) {
+        extensionDelta = prev.tailSrc.slice(0, -1) + content.slice(base.length);
+      }
+    }
+  }
+
+  if (prev && extensionDelta !== null) {
     const committed = prev.rawLines.length - prev.tailLen;
     prefix = committed > 0 ? prev.rawLines.slice(0, committed) : [];
-    regionSrc = prev.tailSrc + content.slice(prev.content.length);
+    regionSrc = extensionDelta;
     tailLines = wrapTextWithAnsi(regionSrc, width);
     if (prefix.length > 0) {
       tailLines = tailLines.map((line) => line.trimEnd());

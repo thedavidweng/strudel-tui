@@ -5,6 +5,8 @@ interface WidthCache {
   dirtyFrom: number;
 }
 
+const WIDTH_CACHE_LIMIT = 4;
+
 export class TranscriptLines<T> {
   private _items: T[] = [];
   private readonly _wrap: (item: T, width: number) => string[];
@@ -54,7 +56,10 @@ export class TranscriptLines<T> {
 
   lines(width: number): string[] {
     let cache = this._caches.get(width);
-    if (!cache) {
+    if (cache) {
+      this._caches.delete(width);
+      this._caches.set(width, cache);
+    } else {
       cache = {
         wrapped: Array.from({ length: this._items.length }, () => null),
         counts: Array.from({ length: this._items.length }, () => 0),
@@ -62,6 +67,11 @@ export class TranscriptLines<T> {
         dirtyFrom: 0,
       };
       this._caches.set(width, cache);
+      while (this._caches.size > WIDTH_CACHE_LIMIT) {
+        const oldest = this._caches.keys().next().value!;
+        if (oldest === width) break;
+        this._caches.delete(oldest);
+      }
     }
 
     if (cache.dirtyFrom < this._items.length) {
