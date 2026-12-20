@@ -55,7 +55,10 @@ export class ChatCompletionDecoder {
     }
 
     const events: StreamEvent[] = [];
-    const delta = chunk.choices?.[0]?.delta;
+    // `chunk` may be valid JSON but not an object (null, arrays, scalars);
+    // treat those like the client previously did when its broad try/catch
+    // absorbed the TypeError: skip the payload.
+    const delta = (chunk as ChatCompletionChunk | null)?.choices?.[0]?.delta;
     if (!delta) return events;
 
     if (delta.content) {
@@ -86,7 +89,7 @@ export class ChatCompletionDecoder {
       }
     }
 
-    const finishReason = chunk.choices[0]?.finish_reason;
+    const finishReason = (chunk as ChatCompletionChunk | null)?.choices?.[0]?.finish_reason;
     if (finishReason) {
       this._finished = true;
       events.push(...this._flushToolCalls(), { type: 'done', finish_reason: finishReason });

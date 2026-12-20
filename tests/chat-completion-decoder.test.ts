@@ -84,6 +84,14 @@ describe('ChatCompletionDecoder', () => {
     expect(events).toEqual([{ type: 'tool_call_delta', id: 'call_2', arguments_delta: 'x' }]);
   });
 
+  test('valid JSON that is not an object is skipped without throwing', () => {
+    const d = new ChatCompletionDecoder();
+    expect(d.push('null')).toEqual([]);
+    expect(d.push('42')).toEqual([]);
+    expect(d.push('[]')).toEqual([]);
+    expect(d.push(chunk({ content: 'still works' }))).toEqual([{ type: 'text_delta', delta: 'still works' }]);
+  });
+
   test('chunks without delta produce no events', () => {
     const d = new ChatCompletionDecoder();
     expect(d.push(JSON.stringify({ choices: [{ finish_reason: null }] }))).toEqual([]);
