@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { bridgePage as engineBridgePage, localEngineScriptTag } from './EnginePage.js';
-import { VENDOR_SERVE_PATH, vendorAssetResponse, ensureVendorAsset } from './VendorAssetCache.js';
+import { VENDOR_SERVE_PATH, VENDOR_CDN_URL, vendorAssetResponse, ensureVendorAsset } from './VendorAssetCache.js';
 
 /**
  * Audio backend that drives Strudel's WebAudio engine in a browser tab.
@@ -53,7 +53,7 @@ export class BrowserBridge {
     this._server = Bun.serve<BridgeSocketData, never>({
       hostname: '127.0.0.1',
       port: 0,
-      fetch: (req, server) => {
+      fetch: async (req, server) => {
         const url = new URL(req.url);
         if (url.pathname === '/ws') {
           if (url.searchParams.get('token') !== this._token) {
@@ -65,7 +65,13 @@ export class BrowserBridge {
           return new Response('upgrade failed', { status: 400 });
         }
         if (url.pathname === VENDOR_SERVE_PATH) {
-          return vendorAssetResponse();
+          try {
+            return await vendorAssetResponse();
+          } catch {
+            // First run offline or CDN unreachable from this machine: hand the
+            // browser the pinned CDN URL directly — its SRI hash still applies.
+            return Response.redirect(VENDOR_CDN_URL, 302);
+          }
         }
         if (url.pathname === '/') {
           return new Response(engineBridgePage(this._token, localEngineScriptTag()), {
