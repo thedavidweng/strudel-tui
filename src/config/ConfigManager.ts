@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 
@@ -21,10 +22,18 @@ const DEFAULTS: Required<StrudelConfig> = {
   maxTokens: 4096,
 };
 
+export interface ConfigManagerDeps {
+  /** Test seam: observe or replace the atomic-write primitives. */
+  writeFileSync?: typeof writeFileSync;
+  renameSync?: typeof renameSync;
+}
+
 export class ConfigManager {
   private config: StrudelConfig;
+  private readonly deps: ConfigManagerDeps;
 
-  constructor(overrides?: Partial<StrudelConfig>) {
+  constructor(overrides?: Partial<StrudelConfig>, deps: ConfigManagerDeps = {}) {
+    this.deps = deps;
     this.config = this.load();
     if (overrides) {
       this.config = { ...this.config, ...this._filterUndefined(overrides) };
@@ -75,12 +84,14 @@ export class ConfigManager {
     if (!existsSync(CONFIG_DIR)) {
       mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
     }
-    const tmp = `${CONFIG_FILE}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.config, null, 2), {
+    // Unique temp name: two processes saving concurrently must not
+    // collide on a shared `config.json.tmp` and serve a torn JSON.
+    const tmp = `${CONFIG_FILE}.${randomBytes(6).toString('hex')}.tmp`;
+    (this.deps.writeFileSync ?? writeFileSync)(tmp, JSON.stringify(this.config, null, 2), {
       encoding: 'utf-8',
       mode: 0o600,
     });
-    renameSync(tmp, CONFIG_FILE);
+    (this.deps.renameSync ?? renameSync)(tmp, CONFIG_FILE);
   }
 
   private _filterUndefined(obj: StrudelConfig): StrudelConfig {
