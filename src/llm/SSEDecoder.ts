@@ -1,20 +1,12 @@
 /**
- * Incremental SSE byte decoder.
+ * Incremental SSE byte decoder: feed bytes with `push`, get back the payloads
+ * of events completed by that push; `flush` drains at end-of-stream.
  *
- * Pure, synchronous, transport-agnostic: feed bytes with `push`, receive the
- * payloads of any events completed by that push. `flush` drains the decoder at
- * end-of-stream.
- *
- * Internally the input is kept as a piece list of byte segments: incoming
- * chunks are memcpy'd into large staging pieces, so parsing never concatenates
- * the whole buffer, each byte is scanned for newlines exactly once, and almost
- * every line is extracted contiguously from a single piece no matter how
- * small the transport chunks were. Newlines are scanned in raw bytes — 0x0A
- * never appears inside a multi-byte UTF-8 sequence — so scanning needs no
- * decoding, and multi-byte characters split across chunks are contiguous by
- * the time a line is decoded. Text decoding happens once per non-blank
- * completed line rather than once per transport chunk, so parsing stays
- * linear in input size even for large events delivered in tiny fragments.
+ * Input is kept as a piece list of byte segments memcpy'd into large staging
+ * pieces: the buffer is never concatenated as a whole, each byte is scanned
+ * for newlines exactly once (in raw bytes — 0x0A never appears inside a
+ * multi-byte UTF-8 sequence, so scanning needs no decoding), and decoding
+ * happens once per non-blank line rather than once per transport chunk.
  */
 const PIECE_SIZE = 16 * 1024;
 
@@ -88,8 +80,6 @@ export class SSEDecoder {
     while (this._scanPiece < this._pieces.length) {
       const len = this._pieceLen(this._scanPiece);
       if (this._scanByte >= len) {
-        // The open piece is scanned only up to the write cursor; a sealed
-        // piece is done for good.
         if (this._scanPiece === this._pieces.length - 1) break;
         this._scanPiece++;
         this._scanByte = 0;
@@ -107,9 +97,8 @@ export class SSEDecoder {
         if (rel >= 0) nlIdx = this._scanByte + rel;
       }
       if (nlIdx < 0) {
-        // Scanned input is immutable within a sealed piece; within the open
-        // piece the scan resumes at the write cursor's previous position,
-        // which indexOf already covered.
+        // Sealed pieces are immutable, so scanned bytes are never rescanned;
+        // in the open piece the scan resumes where the write cursor was.
         this._scanByte = len;
         if (this._scanPiece !== this._pieces.length - 1) {
           this._scanPiece++;
@@ -141,13 +130,10 @@ export class SSEDecoder {
     return events;
   }
 
-  /**
-   * Byte-level blank check for the current line up to (piece, byte): true
-   * when every byte is ASCII whitespace, which exactly matches
-   * `line.trim() === ''` for ASCII-only lines. Lines containing any other
-   * byte return false and are decoded, where the string trim check preserves
-   * Unicode whitespace parity.
-   */
+  // Byte-level blank check: true when every byte of the line is ASCII
+  // whitespace, exactly matching `line.trim() === ''` for ASCII-only lines.
+  // Lines with any other byte are decoded, where string trim preserves
+  // Unicode whitespace parity.
   private _lineIsBlank(endPiece: number, endByte: number): boolean {
     for (let i = this._lineStartPiece; i <= endPiece; i++) {
       const piece = this._pieces[i];
@@ -161,13 +147,9 @@ export class SSEDecoder {
     return true;
   }
 
-  /**
-   * Extract and decode the text from the current line start up to
-   * (piece, byte). Multi-byte UTF-8 sequences split across transport chunks
-   * are contiguous within a piece (or concatenated across pieces) before
-   * decoding, so they decode exactly as a streaming decoder would decode
-   * them.
-   */
+  // Extract and decode the line up to (piece, byte). Multi-byte sequences
+  // split across chunks are contiguous (or concatenated across pieces) before
+  // decoding, exactly as a streaming decoder would decode them.
   private _takeLine(endPiece: number, endByte: number): string {
     const startPiece = this._lineStartPiece;
     const startByte = this._lineStartByte;
