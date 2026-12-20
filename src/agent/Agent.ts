@@ -1,6 +1,4 @@
-import { PatternOwner } from '../pattern/PatternOwner.js';
-import { ChatLog } from '../session/ChatLog.js';
-import { SessionStore, type SessionData } from '../session/SessionStore.js';
+import { PatternService } from '../pattern/PatternService.js';
 import { ToolExecutor } from './ToolExecutor.js';
 import { KeywordAdapter } from './KeywordAdapter.js';
 import { LLMAdapter } from './LLMAdapter.js';
@@ -25,17 +23,15 @@ export type AgentEvent =
 export type AgentEventHandler = (event: AgentEvent) => void;
 
 export class Agent {
-  private _patterns: PatternOwner;
-  private _chat: ChatLog;
-  private _executor: ToolExecutor;
-  private _keyword: KeywordAdapter;
+  private readonly _service: PatternService;
+  private readonly _executor: ToolExecutor;
+  private readonly _keyword: KeywordAdapter;
   private _llm: LLMAdapter | null;
 
-  constructor(initialPattern = '', sessionId?: string, configOverrides?: Partial<StrudelConfig>, audio?: AudioControl) {
-    this._patterns = new PatternOwner(initialPattern);
-    this._chat = new ChatLog(sessionId);
-    this._executor = new ToolExecutor(this._patterns, audio);
-    this._keyword = new KeywordAdapter(this._executor, this._patterns);
+  constructor(initialPattern = '', configOverrides?: Partial<StrudelConfig>, audio?: AudioControl) {
+    this._service = PatternService.create(initialPattern);
+    this._executor = new ToolExecutor(this._service, audio);
+    this._keyword = new KeywordAdapter(this._executor, this._service.owner);
 
     this._llm = null;
     this._initLLM(configOverrides);
@@ -45,10 +41,14 @@ export class Agent {
     return this._llm !== null;
   }
 
+  get patternService(): PatternService {
+    return this._service;
+  }
+
   /**
    * Re-reads config from disk and rebuilds the LLM adapter. Called after the
    * in-app config panel saves, so a newly entered API key takes effect
-   * without restarting. Pattern state and chat log are preserved.
+   * without restarting. Pattern state is preserved.
    */
   reloadConfig(): void {
     this._initLLM();
@@ -57,16 +57,16 @@ export class Agent {
   private _initLLM(overrides?: Partial<StrudelConfig>): void {
     const config = new ConfigManager(overrides);
     this._llm = config.isConfigured()
-      ? new LLMAdapter(this._executor, this._patterns, config.getAll() as StrudelConfig & { apiKey: string })
+      ? new LLMAdapter(this._executor, this._service.owner, config.getAll() as StrudelConfig & { apiKey: string })
       : null;
   }
 
   get currentPattern(): string {
-    return this._patterns.currentPattern;
+    return this._service.current;
   }
 
   setPattern(pattern: string): void {
-    this._patterns.set(pattern);
+    this._service.set(pattern);
   }
 
   async processUserMessageStreaming(
@@ -74,47 +74,24 @@ export class Agent {
     onEvent: AgentEventHandler,
     signal?: AbortSignal,
   ): Promise<void> {
-    this._chat.addMessage('user', message);
-
     if (!this._llm) {
       const response = await this._keyword.processMessage(message);
-      this._chat.addMessage('agent', response.message);
-      await this._saveSession();
       onEvent({ type: 'done', response });
       return;
     }
 
-    await this._llm.processMessageStreaming(message, this._patterns.currentPattern, onEvent, signal);
-    await this._saveSession();
+    await this._llm.processMessageStreaming(message, this._service.current, onEvent, signal);
   }
 
   async processUserMessage(message: string): Promise<AgentResponse> {
-    this._chat.addMessage('user', message);
-
-    const response = await this._keyword.processMessage(message);
-    this._chat.addMessage('agent', response.message);
-    await this._saveSession();
-    return response;
+    return await this._keyword.processMessage(message);
   }
 
   undo(): string | undefined {
-    return this._patterns.undo();
+    return this._service.undo();
   }
 
   redo(): string | undefined {
-    return this._patterns.redo();
-  }
-
-  private async _saveSession(): Promise<void> {
-    const { stack, index } = this._patterns.exportStack();
-    const data: SessionData = {
-      id: this._chat.sessionId,
-      messages: this._chat.exportMessages(),
-      patternStack: stack,
-      currentIndex: index,
-      createdAt: this._chat.createdAt,
-      updatedAt: Date.now(),
-    };
-    await SessionStore.save(data).catch(() => {});
+    return this._service.redo();
   }
 }

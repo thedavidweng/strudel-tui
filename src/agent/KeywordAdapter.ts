@@ -2,50 +2,7 @@ import { ToolExecutor } from './ToolExecutor.js';
 import { PatternOwner } from '../pattern/PatternOwner.js';
 import type { AgentResponse } from './Agent.js';
 import { formatHelp } from './HelpText.js';
-
-type Intent =
-  | { type: 'play' }
-  | { type: 'stop' }
-  | { type: 'generate'; description: string }
-  | { type: 'edit'; instruction: string }
-  | { type: 'validate' }
-  | { type: 'undo' }
-  | { type: 'redo' }
-  | { type: 'help' }
-  | { type: 'load'; name: string }
-  | { type: 'list' }
-  | { type: 'pattern'; code: string };
-
-const PLAY_RE = /^\s*(play|start|go)\b/i;
-const STOP_RE = /^\s*(stop|pause|hush)\b/i;
-const GENERATE_RE = /^\s*(make|create|generate)\s+(.+)/i;
-const EDIT_RE = /^\s*(edit|change|modify)\s+(.+)/i;
-const VALIDATE_RE = /^\s*(validate|check)\b/i;
-const UNDO_RE = /^\s*undo\b/i;
-const REDO_RE = /^\s*redo\b/i;
-const HELP_RE = /^\s*help\b/i;
-const LOAD_RE = /^\s*(load|open)\s+(.+)/i;
-const LIST_RE = /^\s*(list|patterns)\b/i;
-
-function detectIntent(message: string): Intent {
-  // Slash commands ("/make foo") carry the same intents as bare keywords.
-  const normalized = message.replace(/^\s*\//, '');
-  let m: RegExpMatchArray | null;
-  if (HELP_RE.test(normalized)) return { type: 'help' };
-  if (PLAY_RE.test(normalized)) return { type: 'play' };
-  if (STOP_RE.test(normalized)) return { type: 'stop' };
-  if (UNDO_RE.test(normalized)) return { type: 'undo' };
-  if (REDO_RE.test(normalized)) return { type: 'redo' };
-  if (VALIDATE_RE.test(normalized)) return { type: 'validate' };
-  if (LIST_RE.test(normalized)) return { type: 'list' };
-  m = normalized.match(LOAD_RE);
-  if (m) return { type: 'load', name: m[2].trim() };
-  m = normalized.match(GENERATE_RE);
-  if (m) return { type: 'generate', description: m[2].trim() };
-  m = normalized.match(EDIT_RE);
-  if (m) return { type: 'edit', instruction: m[2].trim() };
-  return { type: 'pattern', code: message };
-}
+import { parseCommand } from '../interaction/CommandParser.js';
 
 export class KeywordAdapter {
   private _executor: ToolExecutor;
@@ -57,7 +14,7 @@ export class KeywordAdapter {
   }
 
   async processMessage(message: string): Promise<AgentResponse> {
-    const intent = detectIntent(message);
+    const intent = parseCommand(message);
     let response: AgentResponse;
 
     try {

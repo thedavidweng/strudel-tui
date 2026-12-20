@@ -1,8 +1,6 @@
-interface CommandInfo {
-  command: string;
-  description: string;
-  example?: string;
-}
+// Help text rendering, derived from the canonical CommandRegistry so the
+// command list can never drift from what the parser actually accepts.
+import { COMMANDS } from '../interaction/CommandRegistry.js';
 
 interface ShortcutInfo {
   keys: string;
@@ -14,52 +12,6 @@ interface ExamplePattern {
   code: string;
   description: string;
 }
-
-const COMMANDS: CommandInfo[] = [
-  {
-    command: 'play / start / go',
-    description: 'Start audio playback of the current pattern',
-  },
-  {
-    command: 'stop / pause / hush',
-    description: 'Stop all playing patterns',
-  },
-  {
-    command: 'make / create / generate <description>',
-    description: 'Generate a new pattern from a text description',
-    example: 'make a funky drum beat',
-  },
-  {
-    command: 'edit / change / modify <instruction>',
-    description: 'Modify the current pattern based on instructions',
-    example: 'edit make it slower',
-  },
-  {
-    command: 'validate / check',
-    description: 'Validate the current pattern for syntax errors',
-  },
-  {
-    command: 'list / patterns',
-    description: 'List built-in and saved patterns',
-  },
-  {
-    command: 'load / open <name>',
-    description: 'Load a pattern by name',
-    example: 'load acid',
-  },
-  {
-    command: 'undo',
-    description: 'Revert to the previous pattern',
-  },
-  {
-    command: 'redo',
-    description: 'Re-apply the last undone pattern change',
-  },
-  {
-    command: 'help',
-    description: 'Show this help message',
-  },
-];
 
 const KEYBOARD_SHORTCUTS: ShortcutInfo[] = [
   { keys: 'Ctrl+P', description: 'Toggle play/stop' },
@@ -108,9 +60,10 @@ export function formatHelp(): string {
 
   lines.push('=== Commands ===');
   for (const cmd of COMMANDS) {
-    let line = `  ${cmd.command}  --  ${cmd.description}`;
-    if (cmd.example) {
-      line += `\n    Example: ${cmd.example}`;
+    if (!cmd.inHelp) continue;
+    let line = `  ${cmd.helpUsage}  --  ${cmd.helpDescription}`;
+    if (cmd.helpExample) {
+      line += `\n    Example: ${cmd.helpExample}`;
     }
     lines.push(line);
   }
