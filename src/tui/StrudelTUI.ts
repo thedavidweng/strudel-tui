@@ -449,7 +449,9 @@ export class StrudelTUI implements InputHost {
         } else {
           this.addMessage('agent', response.message);
         }
-        if (response.pattern && response.pattern !== this.agent.currentPattern) {
+        // response.pattern reflects a change the pattern service already owns,
+        // so comparing against it would never fire — refresh the panel directly.
+        if (response.pattern) {
           this.patternPanel.setPattern(response.pattern);
         }
         if (response.action === 'play') void this.handlePlay();
