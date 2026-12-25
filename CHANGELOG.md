@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.5](https://github.com/thedavidweng/strudel-tui/compare/v0.2.4...v0.2.5) (2026-12-25)
+
+
+### Performance
+
+* **tui:** virtualize transcript lines and memoize frames ([#98](https://github.com/thedavidweng/strudel-tui/issues/98)) ([2027f87](https://github.com/thedavidweng/strudel-tui/commit/2027f87ff6686c72c0bd0ec896eacda0ab735e61))
+
+
+### Refactoring
+
+* consolidate command registry, pattern service; drop dead session persistence ([80d4a5a](https://github.com/thedavidweng/strudel-tui/commit/80d4a5a58a8d7dd86ad90b88d02a178589ca722a))
+
 ## [0.2.4](https://github.com/thedavidweng/strudel-tui/compare/v0.2.3...v0.2.4) (2026-12-09)
 
 
