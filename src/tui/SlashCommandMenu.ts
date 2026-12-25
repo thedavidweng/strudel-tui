@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import { Component, fuzzyFilter, visibleWidth } from '@earendil-works/pi-tui';
 import { colors } from './theme.js';
+import { COMMANDS } from '../interaction/CommandRegistry.js';
 
 const styleBorder = chalk.hex(colors.border);
 const stylePrimary = chalk.hex(colors.primary);
@@ -16,21 +17,13 @@ export interface SlashCommand {
   args?: string;
 }
 
-export const SLASH_COMMANDS: SlashCommand[] = [
-  { name: '/play',    description: 'Start playback',       alias: ['/start', '/go'] },
-  { name: '/stop',    description: 'Stop playback',        alias: ['/pause', '/hush'] },
-  { name: '/save',    description: 'Save to file' },
-  { name: '/clear',   description: 'Clear chat',           alias: ['/cls'] },
-  { name: '/help',    description: 'Show commands' },
-  { name: '/quit',    description: 'Exit',                  alias: ['/exit', '/q'] },
-  { name: '/undo',    description: 'Revert to previous' },
-  { name: '/redo',    description: 'Re-apply last change' },
-  { name: '/make',    description: 'Generate a pattern',   alias: ['/create'], args: '<desc>' },
-  { name: '/edit',    description: 'Edit the pattern',     alias: ['/change'], args: '<instruction>' },
-  { name: '/load',    description: 'Load a file',          args: '<file>' },
-  { name: '/config',  description: 'Show AI config' },
-  { name: '/provider', description: 'Switch AI provider' },
-];
+// The menu's view of the canonical registry: slash commands only.
+export const SLASH_COMMANDS: SlashCommand[] = COMMANDS.filter((c) => c.inMenu && c.slash).map((c) => ({
+  name: '/' + c.slash,
+  alias: c.slashAliases?.map((a) => '/' + a),
+  description: c.menuDescription ?? '',
+  args: c.takesArg ? c.argHint : undefined,
+}));
 
 const SLASH_COMMAND_LOOKUP = new Map<string, SlashCommand>();
 for (const cmd of SLASH_COMMANDS) {

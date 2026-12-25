@@ -75,7 +75,6 @@ export class StrudelTUI implements InputHost {
   private readonly inputField: Input;
   private configPanel: InlineConfig | null = null;
 
-  private pattern: string;
   private readonly bpm: number;
   private readonly debug: boolean;
   private playing = false;
@@ -90,7 +89,7 @@ export class StrudelTUI implements InputHost {
   private readonly patternLoader = new PatternLoader();
 
   constructor(options: StrudelTUIOptions) {
-    this.pattern = options.initialPattern ?? DEFAULT_PATTERN;
+    const initialPattern = options.initialPattern ?? DEFAULT_PATTERN;
     this.bpm = options.bpm;
     this.debug = options.debug;
 
@@ -101,7 +100,7 @@ export class StrudelTUI implements InputHost {
       this.patternPanel.setPlaying(playing);
       this.tui.requestRender();
     });
-    this.agent = new Agent(this.pattern, undefined, options.configOverrides, this.audio);
+    this.agent = new Agent(initialPattern, options.configOverrides, this.audio);
 
     this.terminal = new ProcessTerminal();
     this.tui = new TuiAltScreen(this.terminal);
@@ -116,7 +115,7 @@ export class StrudelTUI implements InputHost {
     });
 
     this.patternPanel = new PatternPanel();
-    this.patternPanel.setPattern(this.pattern);
+    this.patternPanel.setPattern(this.agent.currentPattern);
 
     this.messageHistory = new MessageHistory();
 
@@ -294,8 +293,7 @@ export class StrudelTUI implements InputHost {
   routeEditModeInput(data: string): { consume: boolean } {
     if (matchesKey(data, Key.ctrl('x'))) {
       const edited = this.patternPanel.exitEditMode(true);
-      this.pattern = edited;
-      // Commit to the agent's PatternOwner so the next command or LLM
+      // Commit to the pattern service so the next command or LLM
       // request sees the edit (and undo/redo covers it).
       this.agent.setPattern(edited);
       this.addMessage('system', 'Pattern updated');
@@ -304,7 +302,7 @@ export class StrudelTUI implements InputHost {
     }
 
     if (matchesKey(data, Key.ctrl('e')) || matchesKey(data, Key.escape)) {
-      this.pattern = this.patternPanel.exitEditMode(false);
+      this.patternPanel.exitEditMode(false);
       this.addMessage('system', 'Edit discarded');
       this.tui.requestRender();
       return { consume: true };
@@ -367,8 +365,7 @@ export class StrudelTUI implements InputHost {
       '/undo': () => {
         const restored = this.agent.undo();
         if (restored !== undefined) {
-          this.pattern = restored;
-          this.patternPanel.setPattern(this.pattern);
+          this.patternPanel.setPattern(restored);
           this.addMessage('system', 'Reverted to previous pattern');
         } else {
           this.addMessage('system', 'Nothing to undo');
@@ -377,8 +374,7 @@ export class StrudelTUI implements InputHost {
       '/redo': () => {
         const restored = this.agent.redo();
         if (restored !== undefined) {
-          this.pattern = restored;
-          this.patternPanel.setPattern(this.pattern);
+          this.patternPanel.setPattern(restored);
           this.addMessage('system', 'Re-applied pattern');
         } else {
           this.addMessage('system', 'Nothing to redo');
@@ -453,9 +449,12 @@ export class StrudelTUI implements InputHost {
         } else {
           this.addMessage('agent', response.message);
         }
-        if (response.pattern && response.pattern !== this.pattern) {
-          this.pattern = response.pattern;
-          this.patternPanel.setPattern(this.pattern);
+        // response.pattern reflects a change the pattern service already owns,
+        // so comparing against it would never fire — refresh the panel directly.
+        // undefined means the action carried no pattern; an empty string is
+        // still a real pattern state (e.g. redoing into a cleared edit).
+        if (response.pattern !== undefined) {
+          this.patternPanel.setPattern(response.pattern);
         }
         if (response.action === 'play') void this.handlePlay();
         else if (response.action === 'stop') void this.handleStop();
@@ -492,9 +491,8 @@ export class StrudelTUI implements InputHost {
             this.messageHistory.finalizeStreamingMessage(finalText);
           }
         }
-        if (event.response.pattern) {
-          this.pattern = event.response.pattern;
-          this.patternPanel.setPattern(this.pattern);
+        if (event.response.pattern !== undefined) {
+          this.patternPanel.setPattern(event.response.pattern);
         }
         break;
       case 'error':
@@ -519,7 +517,7 @@ export class StrudelTUI implements InputHost {
 
   private async handlePlay(): Promise<void> {
     try {
-      const result = await this.audio.play(this.pattern);
+      const result = await this.audio.play(this.agent.currentPattern);
       if (result === 'awaiting-browser') {
         this.addMessage('system', 'Opened a browser tab for audio — click "Enable audio" there. Your pattern starts automatically.');
         this.tui.requestRender();
@@ -557,7 +555,7 @@ export class StrudelTUI implements InputHost {
 
   private async handleSave(): Promise<void> {
     try {
-      await this.patternLoader.savePattern('untitled', this.pattern);
+      await this.patternLoader.savePattern('untitled', this.agent.currentPattern);
       this.addMessage('system', `Saved to ${join(this.patternLoader.userPatternDir, 'untitled.strudel')}`);
     } catch (err: unknown) {
       this.addMessage('error', `Save error: ${(err instanceof Error ? err.message : String(err))}`);

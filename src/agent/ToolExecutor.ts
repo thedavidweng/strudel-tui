@@ -1,6 +1,7 @@
-import { PatternSyntax } from '../engine/PatternSyntax.js';
-import { Engine } from '../engine/Engine.js';
-import { PatternLoader } from '../engine/PatternLoader.js';
+// Thin tool dispatch over the pattern domain: every stateful operation
+// lives in PatternService; this class only adapts tool-call arguments
+// to service methods and formats results, plus audio playback control.
+import { PatternService } from '../pattern/PatternService.js';
 import { PatternOwner } from '../pattern/PatternOwner.js';
 
 export interface AudioControl {
@@ -9,32 +10,27 @@ export interface AudioControl {
 }
 
 export class ToolExecutor {
-  private _patterns: PatternOwner;
-  private _syntax: PatternSyntax;
-  private _engine: Engine;
-  private _loader: PatternLoader;
-  private _audio: AudioControl | null;
+  private readonly _service: PatternService;
+  private readonly _audio: AudioControl | null;
 
-  constructor(patterns: PatternOwner, audio?: AudioControl) {
-    this._patterns = patterns;
-    this._syntax = new PatternSyntax();
-    this._engine = new Engine();
-    this._loader = new PatternLoader();
+  constructor(patterns: PatternOwner | PatternService, audio?: AudioControl) {
+    this._service = patterns instanceof PatternService ? patterns : PatternService.fromOwner(patterns);
     this._audio = audio ?? null;
   }
 
   async executeTool(name: string, args: Record<string, any>): Promise<string> {
+    const svc = this._service;
     switch (name) {
       case 'play_pattern': {
         if (args.code) {
-          const invalid = this._validateAndSet(args.code, 'Invalid pattern');
+          const invalid = svc.validateAndSet(args.code, 'Invalid pattern');
           if (invalid) return invalid;
           return `Pattern set. ${await this._startPlayback(args.code)}`;
         }
-        if (!this._patterns.currentPattern.trim()) {
+        if (!svc.current.trim()) {
           return 'No pattern to play.';
         }
-        return await this._startPlayback(this._patterns.currentPattern);
+        return await this._startPlayback(svc.current);
       }
 
       case 'stop_playback':
@@ -46,7 +42,7 @@ export class ToolExecutor {
         return 'Playback stopped.';
 
       case 'validate_pattern': {
-        const result = this._syntax.validate(args.code);
+        const result = svc.validate(args.code);
         if (result.valid) {
           return 'Valid pattern.';
         }
@@ -54,49 +50,45 @@ export class ToolExecutor {
       }
 
       case 'generate_pattern': {
-        const pattern = this._syntax.generateFromSeed(args.description);
-        this._patterns.set(pattern);
+        const pattern = svc.generate(args.description);
         return `Generated: ${pattern}`;
       }
 
       case 'edit_pattern': {
         if (args.code) {
-          const invalid = this._validateAndSet(args.code, 'Invalid pattern');
+          const invalid = svc.validateAndSet(args.code, 'Invalid pattern');
           if (invalid) return invalid;
           return `Pattern edited: ${args.code}`;
         }
-        const edited = this._patterns.applyEdit(args.instruction ?? '');
-        if (edited === this._patterns.currentPattern) {
+        const edited = svc.edit(args.instruction ?? '');
+        if (edited === null) {
           return 'Could not apply that edit. Try being more specific or edit the pattern directly.';
         }
-        const invalid = this._validateAndSet(edited, 'Edit produced invalid pattern');
+        const invalid = svc.validateAndSet(edited, 'Edit produced invalid pattern');
         if (invalid) return invalid;
         return `Pattern edited: ${edited}`;
       }
 
       case 'set_pattern': {
-        const invalid = this._validateAndSet(args.code, 'Invalid pattern');
+        const invalid = svc.validateAndSet(args.code, 'Invalid pattern');
         if (invalid) return invalid;
         return `Pattern set: ${args.code}`;
       }
 
       case 'get_pattern_info': {
-        if (!this._patterns.currentPattern.trim()) return 'No pattern loaded.';
-        const info = await this._engine.getPatternInfo(this._patterns.currentPattern);
-        if (!info) return 'Could not analyze pattern.';
-        return `Pattern info: ${info.eventCount} events, ${info.voices} voice(s): ${info.voiceNames.join(', ')}`;
+        const info = await svc.info();
+        return info ?? (svc.current.trim() ? 'Could not analyze pattern.' : 'No pattern loaded.');
       }
 
       case 'list_patterns': {
-        const patterns = await this._loader.listPatterns();
+        const patterns = await svc.list();
         if (patterns.length === 0) return 'No pattern files found.';
         return `Available patterns:\n${patterns.map(p => `  - ${p.name}${p.source === 'user' ? ' (user)' : ''}`).join('\n')}`;
       }
 
       case 'load_pattern': {
         try {
-          const code = await this._loader.loadPattern(args.name);
-          this._patterns.set(code);
+          const code = await svc.load(args.name);
           return `Loaded "${args.name}": ${code}`;
         } catch (err: unknown) {
           return `Could not load pattern: ${err instanceof Error ? err.message : String(err)}`;
@@ -104,10 +96,10 @@ export class ToolExecutor {
       }
 
       case 'save_pattern': {
-        if (!this._patterns.currentPattern.trim()) return 'No pattern to save.';
+        if (!svc.current.trim()) return 'No pattern to save.';
         try {
-          await this._loader.savePattern(args.name, this._patterns.currentPattern);
-          return `Pattern saved as "${args.name}" in ${this._loader.userPatternDir}.`;
+          await svc.save(args.name);
+          return `Pattern saved as "${args.name}" in ${svc.userPatternDir}.`;
         } catch (err: unknown) {
           return `Could not save pattern: ${err instanceof Error ? err.message : String(err)}`;
         }
@@ -116,15 +108,6 @@ export class ToolExecutor {
       default:
         return `Unknown tool: ${name}`;
     }
-  }
-
-  private _validateAndSet(code: string, errorPrefix: string): string | null {
-    const validation = this._syntax.validate(code);
-    if (!validation.valid) {
-      return `${errorPrefix}: ${validation.errors?.map(e => e.message).join('; ')}`;
-    }
-    this._patterns.set(code);
-    return null;
   }
 
   private async _startPlayback(code: string): Promise<string> {
