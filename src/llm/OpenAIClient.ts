@@ -1,5 +1,9 @@
 import type { StrudelConfig } from '../config/ConfigManager.js';
 import { SSEParser } from './SSEParser.js';
+import { ChatCompletionDecoder } from './ChatCompletionDecoder.js';
+import type { StreamEvent } from './ChatCompletionDecoder.js';
+
+export type { StreamEvent } from './ChatCompletionDecoder.js';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
@@ -26,33 +30,6 @@ export interface ToolDefinition {
   };
 }
 
-interface ChatCompletionChunk {
-  choices: Array<{
-    delta: {
-      role?: string;
-      content?: string;
-      tool_calls?: Array<{
-        index: number;
-        id?: string;
-        type?: string;
-        function?: {
-          name?: string;
-          arguments?: string;
-        };
-      }>;
-    };
-    finish_reason: string | null;
-  }>;
-}
-
-export type StreamEvent =
-  | { type: 'text_delta'; delta: string }
-  | { type: 'tool_call_start'; id: string; name: string }
-  | { type: 'tool_call_delta'; id: string; arguments_delta: string }
-  | { type: 'tool_call_end'; id: string; name: string; arguments: string }
-  | { type: 'done'; finish_reason: string }
-  | { type: 'error'; error: string };
-
 export interface ModelInfo {
   id: string;
   name: string;
@@ -71,17 +48,6 @@ export async function fetchModels(apiKey: string, baseUrl: string): Promise<Mode
   return (data.data || [])
     .map(m => ({ id: m.id, name: m.name || m.id, owned_by: m.owned_by }))
     .sort((a, b) => a.id.localeCompare(b.id));
-}
-
-function* flushToolCalls(toolCalls: Map<number, { id: string; name: string; argumentParts: string[] }>): Generator<StreamEvent> {
-  for (const tc of toolCalls.values()) {
-    yield {
-      type: 'tool_call_end',
-      id: tc.id,
-      name: tc.name,
-      arguments: tc.argumentParts.join(''),
-    };
-  }
 }
 
 export class OpenAIClient {
@@ -138,67 +104,17 @@ export class OpenAIClient {
     }
 
     const parser = new SSEParser(response.body);
-
-    const toolCalls: Map<number, { id: string; name: string; argumentParts: string[] }> = new Map();
+    const decoder = new ChatCompletionDecoder();
 
     try {
       let data: string | null;
       while ((data = await parser.next()) !== null) {
-        if (data === '[DONE]') {
-          yield* flushToolCalls(toolCalls);
-          yield { type: 'done', finish_reason: 'stop' };
-          return;
+        let finished = false;
+        for (const event of decoder.push(data)) {
+          yield event;
+          if (event.type === 'done') finished = true;
         }
-
-        try {
-          const chunk: ChatCompletionChunk = JSON.parse(data);
-          const delta = chunk.choices?.[0]?.delta;
-          if (!delta) continue;
-
-          if (delta.content) {
-            yield { type: 'text_delta', delta: delta.content };
-          }
-
-          if (delta.tool_calls) {
-            for (const tc of delta.tool_calls) {
-              const index = tc.index;
-              if (!toolCalls.has(index)) {
-                toolCalls.set(index, {
-                  id: tc.id || `call_${index}`,
-                  name: tc.function?.name || '',
-                  argumentParts: [],
-                });
-                if (tc.id && tc.function?.name) {
-                  yield {
-                    type: 'tool_call_start',
-                    id: tc.id,
-                    name: tc.function.name,
-                  };
-                }
-              }
-
-              const existing = toolCalls.get(index)!;
-              if (tc.id) existing.id = tc.id;
-              if (tc.function?.name) existing.name = tc.function.name;
-              if (tc.function?.arguments) {
-                existing.argumentParts.push(tc.function.arguments);
-                yield {
-                  type: 'tool_call_delta',
-                  id: existing.id,
-                  arguments_delta: tc.function.arguments,
-                };
-              }
-            }
-          }
-
-          if (chunk.choices[0]?.finish_reason) {
-            yield* flushToolCalls(toolCalls);
-            yield { type: 'done', finish_reason: chunk.choices[0].finish_reason };
-            return;
-          }
-        } catch (err: unknown) {
-          console.warn('[OpenAIClient] skipping malformed SSE chunk:', err instanceof Error ? err.message : err);
-        }
+        if (finished) return;
       }
     } finally {
       parser.release();

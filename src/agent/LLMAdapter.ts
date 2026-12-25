@@ -1,5 +1,6 @@
 import { OpenAIClient } from '../llm/OpenAIClient.js';
 import { ChatHistory } from '../llm/ChatHistory.js';
+import { TextAssembler } from '../llm/TextAssembler.js';
 import { STRUDEL_TOOLS } from '../llm/tools.js';
 import { ToolExecutor } from './ToolExecutor.js';
 import { PatternOwner } from '../pattern/PatternOwner.js';
@@ -84,8 +85,8 @@ export class LLMAdapter {
     signal: AbortSignal | undefined,
     finalRound: boolean,
   ): Promise<RoundOutcome> {
-    const pendingToolCalls: Map<string, { name: string; arguments: string }> = new Map();
-    let text = '';
+    const pendingToolCalls: Map<string, { name: string; arguments: TextAssembler }> = new Map();
+    const text = new TextAssembler();
     let ranTools = false;
 
     const stream = this._llm.streamChat(
@@ -97,24 +98,24 @@ export class LLMAdapter {
     for await (const event of stream) {
       switch (event.type) {
         case 'text_delta':
-          text += event.delta;
+          text.push(event.delta);
           onEvent({ type: 'text_delta', delta: event.delta });
           break;
 
         case 'tool_call_start':
-          pendingToolCalls.set(event.id, { name: event.name, arguments: '' });
+          pendingToolCalls.set(event.id, { name: event.name, arguments: new TextAssembler() });
           break;
 
         case 'tool_call_delta': {
           const tc = pendingToolCalls.get(event.id);
-          if (tc) tc.arguments += event.arguments_delta;
+          if (tc) tc.arguments.push(event.arguments_delta);
           break;
         }
 
         case 'tool_call_end': {
           const tc = pendingToolCalls.get(event.id);
           if (!tc) break;
-          await this._runTool(event.id, tc.name, tc.arguments, onEvent);
+          await this._runTool(event.id, tc.name, tc.arguments.text(), onEvent);
           pendingToolCalls.delete(event.id);
           ranTools = true;
           break;
@@ -125,18 +126,18 @@ export class LLMAdapter {
 
         case 'error':
           onEvent({ type: 'error', error: event.error });
-          return { text, ranTools, errored: true };
+          return { text: text.text(), ranTools, errored: true };
       }
     }
 
     // The client flushes tool_call_end on finish, but guard against a stream
     // that ended without doing so.
     for (const [id, tc] of pendingToolCalls) {
-      await this._runTool(id, tc.name, tc.arguments, onEvent);
+      await this._runTool(id, tc.name, tc.arguments.text(), onEvent);
       ranTools = true;
     }
 
-    return { text, ranTools, errored: false };
+    return { text: text.text(), ranTools, errored: false };
   }
 
   private async _runTool(
