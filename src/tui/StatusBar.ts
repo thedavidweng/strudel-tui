@@ -16,9 +16,8 @@ const TOOLBAR_TIPS: string[] = [
   'ctrl+l to clear chat history',
 ];
 
+// The status line already says when no model is set, so these only add what it does not.
 const SETUP_TIPS: string[] = [
-  'No AI provider configured — send /config to set up',
-  'Send /config to configure API key and model',
   'Supported: OpenAI · DeepSeek · Moonshot · Qwen · OpenRouter',
   ...TOOLBAR_TIPS,
 ];
@@ -29,7 +28,6 @@ const STYLE_TIP = chalk.hex(colors.textMuted);
 const STYLE_SEPARATOR = chalk.hex(colors.textMuted)('  ·  ');
 const STYLE_BPM = chalk.hex(colors.bpm);
 const STYLE_PATTERN = chalk.hex(colors.pattern);
-const STYLE_MODE_CONFIGURED = chalk.hex(colors.success);
 const STYLE_MODE_KEYWORD = chalk.hex(colors.textMuted);
 const STYLE_MODEL = chalk.hex(colors.textDim);
 const STYLE_MODEL_MISSING = chalk.hex(colors.warning);
@@ -113,18 +111,19 @@ export class StatusBar implements Component {
     const line1 = truncateToWidth(line1Raw, width);
 
     const stateLabel = playing ? 'Playing' : 'Stopped';
+    // The spinner holds the label's width so the rest of the line does not jump.
     const stateStyled = streaming
-      ? STYLE_SPINNER(BRAILLE_DOTS[this._spinTick % BRAILLE_DOTS.length]!)
+      ? STYLE_SPINNER(BRAILLE_DOTS[this._spinTick % BRAILLE_DOTS.length]!) + ' '.repeat(stateLabel.length - 1)
       : (playing ? STYLE_PLAYING : STYLE_STOPPED)(stateLabel);
 
-    const modeLabel = isConfigured ? 'AI on' : 'AI off';
-    const modeStyled = (isConfigured ? STYLE_MODE_CONFIGURED : STYLE_MODE_KEYWORD)(modeLabel);
+    // Only the exception is labelled: with AI on, the model name says enough.
+    const modeStyled = isConfigured ? '' : STYLE_MODE_KEYWORD('AI off') + STYLE_SEPARATOR;
 
     const modelText = (isConfigured && model)
       ? STYLE_MODEL(model)
       : STYLE_MODEL_MISSING('model not set — /config');
 
-    const line2Raw = stateStyled + STYLE_SEPARATOR + STYLE_BPM(`${bpm} BPM`) + STYLE_SEPARATOR + STYLE_PATTERN(patternName) + STYLE_SEPARATOR + modeStyled + STYLE_SEPARATOR + modelText;
+    const line2Raw = stateStyled + STYLE_SEPARATOR + STYLE_BPM(`${bpm} BPM`) + STYLE_SEPARATOR + STYLE_PATTERN(patternName) + STYLE_SEPARATOR + modeStyled + modelText;
     const line2 = truncateToWidth(line2Raw, width);
 
     const line3 = STYLE_BORDER('─'.repeat(width));
