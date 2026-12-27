@@ -184,6 +184,17 @@ describe('BrowserBridge', () => {
   });
 });
 
+describe('engine page generation', () => {
+  test('bridge and webview pages share the pattern evaluator bootstrap', async () => {
+    const engine = await import('../src/audio/EnginePage');
+    const bridgeHtml = engine.bridgePage('token', engine.localEngineScriptTag());
+    const webviewHtml = engine.webviewEnginePage(engine.cdnEngineScriptTag());
+    const evaluator = 'async function evaluateStrudelPattern(code)';
+    expect(bridgeHtml).toContain(evaluator);
+    expect(webviewHtml).toContain(evaluator);
+  });
+});
+
 describe('BrowserBridge vendor asset route', () => {
   test('serves the pinned engine script locally with verified SHA-384', async () => {
     const bridge = new BrowserBridge(() => {});

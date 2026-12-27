@@ -65,6 +65,8 @@ export class ConfigWizard {
   private readonly _deps: WizardDeps;
   private readonly _onInvalidate: () => void;
   private readonly _onClose: (saved: boolean) => void;
+  private _closed = false;
+  private _fetchGeneration = 0;
 
   constructor(mode: WizardMode, deps: WizardDeps, onInvalidate: () => void, onClose: (saved: boolean) => void) {
     this.mode = mode;
@@ -75,6 +77,13 @@ export class ConfigWizard {
 
   private invalidate(): void {
     this._onInvalidate();
+  }
+
+  private close(saved: boolean): void {
+    if (this._closed) return;
+    this._closed = true;
+    this._fetchGeneration++;
+    this._onClose(saved);
   }
 
   /** Item count of the list the current step navigates with up/down. */
@@ -106,7 +115,7 @@ export class ConfigWizard {
   }
 
   escape(): void {
-    this._onClose(false);
+    this.close(false);
   }
 
   /** Enter key: confirms a list selection or submits the active text field. */
@@ -131,13 +140,13 @@ export class ConfigWizard {
         break;
       case 'confirm':
         if (this.selectedIndex === 0) {
-          this._onClose(this.saveConfig({
+          this.close(this.saveConfig({
             apiKey: this.apiKey,
             baseUrl: this.baseUrl,
             model: this.model,
           }));
         } else {
-          this._onClose(false);
+          this.close(false);
         }
         break;
       case 'fetching-models':
@@ -225,7 +234,7 @@ export class ConfigWizard {
     this.model = preset.model;
 
     if (this.mode === 'provider') {
-      this._onClose(this.saveConfig({ baseUrl: preset.baseUrl, model: preset.model }));
+      this.close(this.saveConfig({ baseUrl: preset.baseUrl, model: preset.model }));
       return;
     }
 
@@ -253,12 +262,16 @@ export class ConfigWizard {
   }
 
   startModelFetch(): void {
+    if (this._closed) return;
     this.step = 'fetching-models';
+    const generation = ++this._fetchGeneration;
     this.invalidate();
 
+    const isCurrent = () => !this._closed && generation === this._fetchGeneration;
     this._deps
       .fetchModels(this.apiKey, this.baseUrl)
       .then((models) => {
+        if (!isCurrent()) return;
         if (models.length === 0) {
           this.fetchError = 'No models found. You can enter the model name manually.';
           this.setModels([]);
@@ -271,6 +284,7 @@ export class ConfigWizard {
         this.invalidate();
       })
       .catch((err: unknown) => {
+        if (!isCurrent()) return;
         const msg = err instanceof Error ? err.message : String(err);
         this.fetchError = `Could not fetch models: ${msg}. You can enter the model name manually.`;
         this.setModels([]);

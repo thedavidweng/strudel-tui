@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -51,6 +51,34 @@ describe('VendorAssetCache', () => {
       expect(fetchCount).toBe(0);
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('warm cache reuses verified in-memory bytes', async () => {
+    const mod = await loadModule();
+    const first = await mod.ensureVendorAsset();
+    const second = await mod.ensureVendorAsset();
+    expect(second).toBe(first);
+  });
+
+  test('memory cache does not leak across XDG_CACHE_HOME changes', async () => {
+    const mod = await loadModule();
+    const first = await mod.ensureVendorAsset();
+    const firstPath = mod.vendorCachePath();
+
+    const secondRoot = mkdtempSync(join(tmpdir(), 'vendor-cache-other-'));
+    const secondDir = join(secondRoot, 'strudel-tui', 'vendor');
+    mkdirSync(secondDir, { recursive: true });
+    copyFileSync(firstPath, join(secondDir, 'strudel-web.js'));
+
+    process.env.XDG_CACHE_HOME = secondRoot;
+    try {
+      const second = await mod.ensureVendorAsset();
+      expect(mod.verifySri(second)).toBe(true);
+      expect(second).not.toBe(first);
+    } finally {
+      process.env.XDG_CACHE_HOME = cacheRoot;
+      rmSync(secondRoot, { recursive: true, force: true });
     }
   });
 

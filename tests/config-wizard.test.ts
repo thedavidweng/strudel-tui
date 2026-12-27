@@ -143,6 +143,62 @@ describe('ConfigWizard', () => {
     expect(wizard.isTextStep).toBe(true);
   });
 
+  test('escape during model fetch ignores the late callback', async () => {
+    let resolveFetch!: (models: ModelInfo[]) => void;
+    const pending = new Promise<ModelInfo[]>((resolve) => {
+      resolveFetch = resolve;
+    });
+    let closed: boolean | null = null;
+    const wizard = new ConfigWizard(
+      'config',
+      { fetchModels: () => pending, saveEntries: () => {} },
+      () => {},
+      (saved) => {
+        closed = saved;
+      },
+    );
+
+    wizard.selectProvider(PROVIDERS[0]!);
+    wizard.enter();
+    expect(wizard.step).toBe('fetching-models');
+    wizard.escape();
+    expect(closed).toBe(false);
+
+    resolveFetch([{ id: 'late-model' } as ModelInfo]);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(wizard.step).toBe('fetching-models');
+    expect(wizard.models).toEqual([]);
+    expect(wizard.fetchError).toBeNull();
+  });
+
+  test('only the latest model fetch generation updates state', async () => {
+    const resolvers: Array<(models: ModelInfo[]) => void> = [];
+    const wizard = new ConfigWizard(
+      'config',
+      {
+        fetchModels: () => new Promise<ModelInfo[]>((resolve) => resolvers.push(resolve)),
+        saveEntries: () => {},
+      },
+      () => {},
+      () => {},
+    );
+
+    wizard.selectProvider(PROVIDERS[0]!);
+    wizard.enter();
+    wizard.startModelFetch();
+    expect(resolvers.length).toBe(2);
+
+    resolvers[0]!([{ id: 'stale-model' } as ModelInfo]);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(wizard.step).toBe('fetching-models');
+    expect(wizard.models).toEqual([]);
+
+    resolvers[1]!([{ id: 'current-model' } as ModelInfo]);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(wizard.step).toBe('select-model');
+    expect(wizard.models.map((m) => m.id)).toEqual(['current-model']);
+  });
+
   test('escape closes unsaved', () => {
     let closed: boolean | null = null;
     const { wizard } = makeWizard({ onClose: (s) => (closed = s) });

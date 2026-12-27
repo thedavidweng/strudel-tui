@@ -6,7 +6,8 @@
  * Measures:
  *  1. Remote CDN fetch of the pinned @strudel/web bundle (median of 5).
  *  2. Warm local vendor fetch through a running BrowserBridge
- *     (/vendor/strudel-web.js served from the on-disk SRI-verified cache).
+ *     (/vendor/strudel-web.js served from the stat-validated in-memory
+ *     SRI cache backed by the on-disk cache).
  *  3. 1,000-model select-list render with precomputed labels (new path)
  *     vs labels recomputed per render (old path).
  */
@@ -54,8 +55,8 @@ function benchRenderPrecomputed(models: ModelInfo[]): number {
   w.setModels(models);
   w.step = 'select-model';
   w.selectedIndex = 500;
-  for (let i = 0; i < 200; i++) ic.render(60);
-  const N = 2000;
+  for (let i = 0; i < 500; i++) ic.render(60);
+  const N = 10000;
   const t0 = performance.now();
   for (let i = 0; i < N; i++) ic.render(60);
   return (performance.now() - t0) / N;
@@ -74,8 +75,8 @@ function benchRenderRecomputed(models: ModelInfo[]): number {
     w.modelLabels = w.models.map((m) => (m.owned_by ? `${m.id}  (${m.owned_by})` : m.id));
     return origRender(width);
   };
-  for (let i = 0; i < 200; i++) renderOld(60);
-  const N = 2000;
+  for (let i = 0; i < 500; i++) renderOld(60);
+  const N = 10000;
   const t0 = performance.now();
   for (let i = 0; i < N; i++) renderOld(60);
   return (performance.now() - t0) / N;
