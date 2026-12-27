@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.6](https://github.com/thedavidweng/strudel-tui/compare/v0.2.5...v0.2.6) (2026-12-27)
+
+
+### Performance
+
+* **audio:** cache verified vendor assets in memory ([#106](https://github.com/thedavidweng/strudel-tui/issues/106)) ([a3f079f](https://github.com/thedavidweng/strudel-tui/commit/a3f079fd23db1da8bc865cab1df1f4303341e0bd))
+* **llm:** stream SSE bytes and unify tool-call flushing ([d1012f2](https://github.com/thedavidweng/strudel-tui/commit/d1012f28b76a7b2b2d43235cd10c0fa51ce819e4))
+* speed up command parsing and pattern domain ([#103](https://github.com/thedavidweng/strudel-tui/issues/103)) ([ed6667c](https://github.com/thedavidweng/strudel-tui/commit/ed6667cc6f7eda85c34e46ba034c16a36ea6f8a3))
+
 ## [0.2.5](https://github.com/thedavidweng/strudel-tui/compare/v0.2.4...v0.2.5) (2026-12-25)
 
 
