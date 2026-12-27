@@ -1,4 +1,4 @@
-import { ToolExecutor } from './ToolExecutor.js';
+import { ToolExecutor, type ToolExecutionResult } from './ToolExecutor.js';
 import { PatternOwner } from '../pattern/PatternOwner.js';
 import type { AgentResponse } from './Agent.js';
 import { formatHelp } from './HelpText.js';
@@ -24,13 +24,13 @@ export class KeywordAdapter {
           break;
 
         case 'stop':
-          await this._executor.executeTool('stop_playback', {});
+          await this._execute('stop_playback', {});
           response = { action: 'stop', message: 'Stopping playback.' };
           break;
 
         case 'generate': {
-          const result = await this._executor.executeTool('generate_pattern', { description: intent.description });
-          response = { action: 'generate', message: result, pattern: this._patterns.currentPattern };
+          const result = await this._execute('generate_pattern', { description: intent.description });
+          response = this._toolResponse('generate', result, this._patterns.currentPattern);
           break;
         }
 
@@ -39,8 +39,8 @@ export class KeywordAdapter {
             response = { action: 'edit', message: 'No pattern to edit.', error: 'No current pattern' };
             break;
           }
-          const result = await this._executor.executeTool('edit_pattern', { instruction: intent.instruction });
-          response = { action: 'edit', message: result, pattern: this._patterns.currentPattern };
+          const result = await this._execute('edit_pattern', { instruction: intent.instruction });
+          response = { action: 'edit', message: result.message, pattern: this._patterns.currentPattern };
           break;
         }
 
@@ -49,12 +49,8 @@ export class KeywordAdapter {
             response = { action: 'validate', message: 'No pattern to validate.' };
             break;
           }
-          const result = await this._executor.executeTool('validate_pattern', { code: this._patterns.currentPattern });
-          if (!result.startsWith('Valid')) {
-            response = { action: 'validate', message: result, error: result, pattern: this._patterns.currentPattern };
-          } else {
-            response = { action: 'validate', message: result, pattern: this._patterns.currentPattern };
-          }
+          const result = await this._execute('validate_pattern', { code: this._patterns.currentPattern });
+          response = this._toolResponse('validate', result, this._patterns.currentPattern);
           break;
         }
 
@@ -83,28 +79,24 @@ export class KeywordAdapter {
           break;
 
         case 'load': {
-          const result = await this._executor.executeTool('load_pattern', { name: intent.name });
-          if (result.startsWith('Could not')) {
-            response = { action: 'load', message: result, error: result };
-          } else {
-            response = { action: 'load', message: result, pattern: this._patterns.currentPattern };
-          }
+          const result = await this._execute('load_pattern', { name: intent.name });
+          response = result.ok
+            ? { action: 'load', message: result.message, pattern: this._patterns.currentPattern }
+            : { action: 'load', message: result.message, error: result.error ?? result.message };
           break;
         }
 
         case 'list': {
-          const result = await this._executor.executeTool('list_patterns', {});
-          response = { action: 'list', message: result };
+          const result = await this._execute('list_patterns', {});
+          response = { action: 'list', message: result.message };
           break;
         }
 
         case 'pattern': {
-          const result = await this._executor.executeTool('set_pattern', { code: intent.code });
-          if (result.startsWith('Invalid')) {
-            response = { action: 'pattern', message: result, error: result };
-          } else {
-            response = { action: 'pattern', message: 'Pattern set.', pattern: intent.code };
-          }
+          const result = await this._execute('set_pattern', { code: intent.code });
+          response = result.ok
+            ? { action: 'pattern', message: 'Pattern set.', pattern: intent.code }
+            : { action: 'pattern', message: result.message, error: result.error ?? result.message };
           break;
         }
 
@@ -117,5 +109,21 @@ export class KeywordAdapter {
     }
 
     return response;
+  }
+
+  private async _execute(name: string, args: Record<string, any>): Promise<ToolExecutionResult> {
+    const executor = this._executor as unknown as {
+      executeTool: ToolExecutor['executeTool'];
+      executeToolResult?: ToolExecutor['executeToolResult'];
+    };
+    if (executor.executeToolResult) return executor.executeToolResult(name, args);
+    return { message: await executor.executeTool(name, args), ok: true };
+  }
+
+  private _toolResponse(action: string, result: ToolExecutionResult, pattern: string): AgentResponse {
+    if (!result.ok) {
+      return { action, message: result.message, error: result.error ?? result.message, pattern };
+    }
+    return { action, message: result.message, pattern };
   }
 }

@@ -56,6 +56,17 @@ describe('PatternOwner', () => {
       expect(po.redo()).toBeUndefined();
     });
 
+    test('set after undo truncates the redo tail in place', () => {
+      const po = new PatternOwner('a');
+      po.set('b');
+      po.set('c');
+      const stack = po.exportStack().stack;
+      po.undo();
+      po.set('d');
+      expect(po.exportStack().stack).toBe(stack);
+      expect(stack.map((entry) => entry.pattern)).toEqual(['a', 'b', 'd']);
+    });
+
     test('canUndo and canRedo reflect state', () => {
       const po = new PatternOwner();
       expect(po.canUndo()).toBe(false);

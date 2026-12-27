@@ -1,6 +1,7 @@
 // Benchmarks for the interaction domain: keyword command processing,
 // pattern set/undo/redo, and session artifact growth.
 import { Agent } from '../src/agent/Agent';
+import { parseCommand } from '../src/interaction/CommandParser';
 import { readdirSync, rmSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +21,26 @@ async function timeIt(label: string, fn: () => Promise<void> | void, iterations 
 }
 
 const results: Record<string, number> = {};
+
+{
+  const inputs = [
+    'help',
+    'play',
+    'stop',
+    '/make a beat',
+    'edit make it slower',
+    'load acid',
+    'validate',
+    'list',
+    's("bd sn")',
+    'playground',
+  ];
+  const parseRound = () => {
+    for (let i = 0; i < 10000; i++) parseCommand(inputs[i % inputs.length]!);
+  };
+  for (let i = 0; i < 5; i++) parseRound();
+  results['parse-command-10k'] = await timeIt('parse-command-10k', parseRound, 20);
+}
 
 {
   const agent = new Agent('s("bd sn")');

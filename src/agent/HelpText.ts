@@ -1,5 +1,3 @@
-// Help text rendering, derived from the canonical CommandRegistry so the
-// command list can never drift from what the parser actually accepts.
 import { COMMANDS } from '../interaction/CommandRegistry.js';
 
 interface ShortcutInfo {
@@ -55,7 +53,11 @@ const EXAMPLES: ExamplePattern[] = [
   },
 ];
 
+let helpText: string | null = null;
+
 export function formatHelp(): string {
+  if (helpText !== null) return helpText;
+
   const lines: string[] = [];
 
   lines.push('=== Commands ===');
@@ -84,5 +86,6 @@ export function formatHelp(): string {
   lines.push('');
   lines.push('Tip: Type any Strudel code directly to evaluate it as a pattern.');
 
-  return lines.join('\n');
+  helpText = lines.join('\n');
+  return helpText;
 }

@@ -1,19 +1,16 @@
-// Deep pattern domain service: the one owner of the current pattern,
-// its undo/redo history, validation, seed generation, heuristic edits,
-// and load/save persistence. ToolExecutor and the TUI layer go through
-// this service instead of coordinating PatternOwner/PatternSyntax/
-// PatternLoader themselves.
 import { PatternOwner, applyEditHeuristic } from './PatternOwner.js';
 import { PatternSyntax, type ValidationResult } from '../engine/PatternSyntax.js';
 import { PatternLoader } from '../engine/PatternLoader.js';
 import { Engine } from '../engine/Engine.js';
+
+export type PatternSetResult = { ok: true } | { ok: false; error: string };
+export type PatternLoadResult = { ok: true; code: string } | { ok: false; error: string };
 
 export class PatternService {
   static create(initialPattern = ''): PatternService {
     return new PatternService(new PatternOwner(initialPattern));
   }
 
-  /** Shares an existing owner's state (undo stack included). */
   static fromOwner(owner: PatternOwner): PatternService {
     return new PatternService(owner);
   }
@@ -42,7 +39,6 @@ export class PatternService {
     return this._loader.userPatternDir;
   }
 
-  /** Records a new pattern without validating (caller already checked). */
   set(code: string): void {
     this._owner.set(code);
   }
@@ -51,14 +47,21 @@ export class PatternService {
     return this._syntax.validate(code);
   }
 
-  /** Validates code and adopts it. Returns an error string or null. */
-  validateAndSet(code: string, errorPrefix: string): string | null {
+  validateAndSetResult(code: string, errorPrefix: string): PatternSetResult {
     const validation = this._syntax.validate(code);
     if (!validation.valid) {
-      return `${errorPrefix}: ${validation.errors?.map((e) => e.message).join('; ')}`;
+      return {
+        ok: false,
+        error: `${errorPrefix}: ${validation.errors?.map((e) => e.message).join('; ')}`,
+      };
     }
     this._owner.set(code);
-    return null;
+    return { ok: true };
+  }
+
+  validateAndSet(code: string, errorPrefix: string): string | null {
+    const result = this.validateAndSetResult(code, errorPrefix);
+    return result.ok === false ? result.error : null;
   }
 
   generate(description: string): string {
@@ -67,7 +70,6 @@ export class PatternService {
     return pattern;
   }
 
-  /** Applies the heuristic edit. Returns the edited code, or null when no edit applies. */
   edit(instruction: string): string | null {
     const edited = applyEditHeuristic(this._owner.currentPattern, instruction);
     if (edited === this._owner.currentPattern) return null;
@@ -99,11 +101,15 @@ export class PatternService {
     return code;
   }
 
-  async save(name: string): Promise<void> {
-    await this._loader.savePattern(name, this._owner.currentPattern);
+  async loadResult(name: string): Promise<PatternLoadResult> {
+    try {
+      return { ok: true, code: await this.load(name) };
+    } catch (err: unknown) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
   }
 
-  async saveCode(name: string, code: string): Promise<void> {
-    await this._loader.savePattern(name, code);
+  async save(name: string): Promise<void> {
+    await this._loader.savePattern(name, this._owner.currentPattern);
   }
 }
