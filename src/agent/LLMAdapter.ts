@@ -44,7 +44,7 @@ export class LLMAdapter {
       ? `\n\nCurrent pattern:\n\`\`\`\n${currentPattern}\n\`\`\``
       : '\n\nNo pattern loaded.';
 
-    let combinedText = '';
+    const combinedText = new TextAssembler();
 
     try {
       let suffix = contextSuffix;
@@ -53,7 +53,8 @@ export class LLMAdapter {
         suffix = '';
 
         if (outcome.text) {
-          combinedText += (combinedText ? '\n' : '') + outcome.text;
+          if (!combinedText.empty) combinedText.push('\n');
+          combinedText.push(outcome.text);
           this._chat.addAssistant(outcome.text);
         }
         if (outcome.errored) return;
@@ -62,14 +63,14 @@ export class LLMAdapter {
 
       const response: AgentResponse = {
         action: 'llm',
-        message: combinedText || 'Done.',
+        message: combinedText.text() || 'Done.',
         pattern: this._patterns.currentPattern,
       };
       onEvent({ type: 'done', response });
     } catch (err: unknown) {
       if (signal?.aborted) {
         // User interrupt, not a failure — the UI already reported it.
-        onEvent({ type: 'done', response: { action: 'interrupted', message: combinedText } });
+        onEvent({ type: 'done', response: { action: 'interrupted', message: combinedText.text() } });
         return;
       }
       const msg = err instanceof Error ? err.message : String(err);
@@ -85,7 +86,6 @@ export class LLMAdapter {
     signal: AbortSignal | undefined,
     finalRound: boolean,
   ): Promise<RoundOutcome> {
-    const pendingToolCalls: Map<string, { name: string; arguments: TextAssembler }> = new Map();
     const text = new TextAssembler();
     let ranTools = false;
 
@@ -103,23 +103,13 @@ export class LLMAdapter {
           break;
 
         case 'tool_call_start':
-          pendingToolCalls.set(event.id, { name: event.name, arguments: new TextAssembler() });
+        case 'tool_call_delta':
           break;
 
-        case 'tool_call_delta': {
-          const tc = pendingToolCalls.get(event.id);
-          if (tc) tc.arguments.push(event.arguments_delta);
-          break;
-        }
-
-        case 'tool_call_end': {
-          const tc = pendingToolCalls.get(event.id);
-          if (!tc) break;
-          await this._runTool(event.id, tc.name, tc.arguments.text(), onEvent);
-          pendingToolCalls.delete(event.id);
+        case 'tool_call_end':
+          await this._runTool(event.id, event.name, event.arguments, onEvent);
           ranTools = true;
           break;
-        }
 
         case 'done':
           break;
@@ -128,13 +118,6 @@ export class LLMAdapter {
           onEvent({ type: 'error', error: event.error });
           return { text: text.text(), ranTools, errored: true };
       }
-    }
-
-    // The client flushes tool_call_end on finish, but guard against a stream
-    // that ended without doing so.
-    for (const [id, tc] of pendingToolCalls) {
-      await this._runTool(id, tc.name, tc.arguments.text(), onEvent);
-      ranTools = true;
     }
 
     return { text: text.text(), ranTools, errored: false };

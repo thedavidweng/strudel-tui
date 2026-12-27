@@ -3,16 +3,19 @@
  *
  * Run with: bun bench/llm-stream.ts
  *
- * Each scenario is driven through the tree's public streaming parse API
+ * SSE scenarios are driven through the tree's public streaming parse API
  * (SSEParser over a ReadableStream) with identical chunking before and after
  * the decoder refactor, warmed up and reported as best-of-N. Scenarios:
  * - large-fragmented-events: 10 events x 500 KiB, delivered in 1 KiB chunks
  * - tiny-fragmented-events: 2,000 small events, delivered in 7-byte chunks
+ * - chat-completion-decoder-tool-stream: 5k streamed tool argument chunks
+ *   mapped through ChatCompletionDecoder
  * - tool-argument-assembly: 10k argument deltas accumulated into one string,
  *   using whatever accumulation strategy the source tree implements
  */
 
 import { SSEParser } from '../src/llm/SSEParser.js';
+import { ChatCompletionDecoder } from '../src/llm/ChatCompletionDecoder.js';
 
 const ITERATIONS = 7;
 
@@ -96,6 +99,56 @@ async function benchTinyFragmented(): Promise<Result> {
   return { scenario: 'tiny-fragmented-events', ms, heapKb, detail: `2000 events/7B chunks, sink=${sink}` };
 }
 
+async function benchChatCompletionDecoderToolStream(): Promise<Result> {
+  const first = JSON.stringify({
+    choices: [{
+      delta: { tool_calls: [{ index: 0, id: 'call_0', type: 'function', function: { name: 'set_pattern', arguments: '' } }] },
+      finish_reason: null,
+    }],
+  });
+  const last = JSON.stringify({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+  const deltas: string[] = [];
+  for (let i = 0; i < 5000; i++) {
+    const argumentDelta = `{"part${i}":${i},`;
+    deltas.push(JSON.stringify({
+      choices: [{
+        delta: { tool_calls: [{ index: 0, function: { arguments: argumentDelta } }] },
+        finish_reason: null,
+      }],
+    }));
+  }
+
+  let best = Infinity;
+  let heapKb = 0;
+  let sink = 0;
+  for (let iter = 0; iter < ITERATIONS; iter++) {
+    Bun.gc(true);
+    const heapBefore = heapUsedKb();
+    const decoder = new ChatCompletionDecoder();
+    sink = 0;
+    const t0 = performance.now();
+    for (const event of decoder.push(first)) sink += event.type.length;
+    for (const payload of deltas) {
+      for (const event of decoder.push(payload)) sink += event.type.length;
+    }
+    for (const event of decoder.push(last)) {
+      sink += event.type.length;
+      if (event.type === 'tool_call_end') sink += event.arguments.length;
+    }
+    const ms = performance.now() - t0;
+    if (ms < best) {
+      best = ms;
+      heapKb = heapUsedKb() - heapBefore;
+    }
+  }
+  return {
+    scenario: 'chat-completion-decoder-tool-stream',
+    ms: best,
+    heapKb,
+    detail: `5k tool argument chunks, sink=${sink}`,
+  };
+}
+
 async function benchToolArgumentAssembly(): Promise<Result> {
   // Use whatever accumulation strategy the source tree implements.
   const assemblerModule = await import('../src/llm/TextAssembler.js').catch(() => null);
@@ -137,6 +190,7 @@ const results: Result[] = [];
 // before the large scenario has fragmented the heap. Same order before/after.
 results.push(await benchTinyFragmented());
 results.push(await benchLargeFragmented());
+results.push(await benchChatCompletionDecoderToolStream());
 results.push(await benchToolArgumentAssembly());
 
 console.log('\nllm-stream benchmark results (best of ' + ITERATIONS + ')');

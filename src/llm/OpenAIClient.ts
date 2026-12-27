@@ -36,10 +36,11 @@ export interface ModelInfo {
   owned_by?: string;
 }
 
-export async function fetchModels(apiKey: string, baseUrl: string): Promise<ModelInfo[]> {
+export async function fetchModels(apiKey: string, baseUrl: string, signal?: AbortSignal): Promise<ModelInfo[]> {
   const url = baseUrl.replace(/\/+$/, '') + '/models';
   const response = await fetch(url, {
     headers: { Authorization: `Bearer ${apiKey}` },
+    signal,
   });
   if (!response.ok) {
     throw new Error(`Failed to fetch models: ${response.status} ${response.statusText}`);
@@ -56,6 +57,8 @@ export class OpenAIClient {
   private model: string;
   private temperature: number;
   private maxTokens: number;
+  private _chatUrl: string;
+  private _headers: Record<string, string>;
 
   constructor(config: StrudelConfig & { apiKey: string }) {
     this.apiKey = config.apiKey;
@@ -63,6 +66,11 @@ export class OpenAIClient {
     this.model = config.model!;
     this.temperature = config.temperature!;
     this.maxTokens = config.maxTokens!;
+    this._chatUrl = `${this.baseUrl}/chat/completions`;
+    this._headers = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${this.apiKey}`,
+    };
   }
 
   async *streamChat(
@@ -82,12 +90,9 @@ export class OpenAIClient {
       body.tools = tools;
     }
 
-    const response = await fetch(`${this.baseUrl}/chat/completions`, {
+    const response = await fetch(this._chatUrl, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${this.apiKey}`,
-      },
+      headers: this._headers,
       body: JSON.stringify(body),
       signal,
     });
@@ -115,6 +120,9 @@ export class OpenAIClient {
           if (event.type === 'done') finished = true;
         }
         if (finished) return;
+      }
+      for (const event of decoder.flush()) {
+        yield event;
       }
     } finally {
       parser.release();

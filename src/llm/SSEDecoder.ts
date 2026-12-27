@@ -1,184 +1,246 @@
-/**
- * Incremental SSE byte decoder: feed bytes with `push`, get back the payloads
- * of events completed by that push; `flush` drains at end-of-stream.
- *
- * Input is kept as a piece list of byte segments memcpy'd into large staging
- * pieces: the buffer is never concatenated as a whole, each byte is scanned
- * for newlines exactly once (in raw bytes — 0x0A never appears inside a
- * multi-byte UTF-8 sequence, so scanning needs no decoding), and decoding
- * happens once per non-blank line rather than once per transport chunk.
- */
-const PIECE_SIZE = 16 * 1024;
+const DATA_PREFIX = [0x64, 0x61, 0x74, 0x61, 0x3a];
 
+/** Incremental byte-level SSE decoder: `push` returns completed event payloads and `flush` drains EOF. */
 export class SSEDecoder {
   private _decoder = new TextDecoder();
-  // Sealed pieces followed by one open piece. A piece's valid length is its
-  // backing length for sealed pieces and _writeLen for the open piece.
-  private _pieces: Uint8Array[] = [];
-  private _writeLen = 0;
-  // The current line starts at (_lineStartPiece, _lineStartByte); everything
-  // before it is consumed. Scanning has covered everything before
-  // (_scanPiece, _scanByte).
-  private _lineStartPiece = 0;
-  private _lineStartByte = 0;
-  private _scanPiece = 0;
-  private _scanByte = 0;
+  private _pending: Uint8Array[] = [];
+  private _pendingBytes = 0;
+  private _scratch = new Uint8Array(16 * 1024);
+  private _scratchLen = 0;
   private _firstData: string | null = null;
   private _dataLines: string[] | null = null;
 
-  /** Feed a chunk of bytes; returns payloads of events completed by it. */
   push(bytes: Uint8Array): string[] {
-    let events: string[] | null = null;
-    let offset = 0;
-    while (offset < bytes.length) {
-      if (this._pieces.length === 0 || this._writeLen === PIECE_SIZE) {
-        this._pieces.push(new Uint8Array(PIECE_SIZE));
-        this._writeLen = 0;
+    const events: string[] = [];
+    let start = 0;
+
+    if (this._pendingBytes > 0) {
+      const newline = indexOfNewline(bytes, 0);
+      if (newline < 0) {
+        this._appendPending(bytes);
+        return events;
       }
-      const piece = this._pieces[this._pieces.length - 1];
-      const n = Math.min(PIECE_SIZE - this._writeLen, bytes.length - offset);
-      if (n <= 64) {
-        for (let j = 0; j < n; j++) piece[this._writeLen + j] = bytes[offset + j];
-      } else {
-        piece.set(bytes.subarray(offset, offset + n), this._writeLen);
-      }
-      this._writeLen += n;
-      offset += n;
-      const found = this._scan();
-      if (found.length > 0) (events ??= []).push(...found);
+      this._appendPending(bytes, 0, newline);
+      this._processPendingLine(events);
+      start = newline + 1;
     }
-    return events ?? [];
+
+    let lineStart = start;
+    while (lineStart < bytes.length) {
+      const newline = indexOfNewline(bytes, lineStart);
+      if (newline < 0) {
+        this._appendPending(bytes, lineStart, bytes.length);
+        break;
+      }
+      this._processSingleLine(bytes, lineStart, newline, events);
+      lineStart = newline + 1;
+    }
+    return events;
   }
 
-  /** Signal end-of-stream; returns any events completed by the trailing input. */
   flush(): string[] {
-    const events = this._scan();
-    if (this._pieces.length > 0) {
-      const rest = stripCr(this._takeLine(this._pieces.length - 1, this._writeLen));
-      if (rest.trim() !== '') {
-        const data = extractData(rest.trim());
-        if (data !== null) this._appendData(data);
-      }
-    }
+    const events: string[] = [];
+    if (this._pendingBytes > 0) this._processPendingLine(events);
     const event = this._flushEvent();
     if (event !== null) events.push(event);
-    this._pieces = [];
-    this._writeLen = 0;
-    this._lineStartPiece = 0;
-    this._lineStartByte = 0;
-    this._scanPiece = 0;
-    this._scanByte = 0;
+    this._pending = [];
+    this._pendingBytes = 0;
+    this._scratchLen = 0;
     return events;
   }
 
-  private _pieceLen(index: number): number {
-    return index === this._pieces.length - 1 ? this._writeLen : this._pieces[index].length;
-  }
-
-  private _scan(): string[] {
-    const events: string[] = [];
-    while (this._scanPiece < this._pieces.length) {
-      const len = this._pieceLen(this._scanPiece);
-      if (this._scanByte >= len) {
-        if (this._scanPiece === this._pieces.length - 1) break;
-        this._scanPiece++;
-        this._scanByte = 0;
-        continue;
-      }
-      const piece = this._pieces[this._scanPiece];
-      let nlIdx = -1;
-      const scanLen = len - this._scanByte;
-      if (scanLen <= 64) {
-        for (let j = this._scanByte; j < len; j++) {
-          if (piece[j] === 0x0a) { nlIdx = j; break; }
-        }
-      } else {
-        const rel = piece.subarray(this._scanByte, len).indexOf(0x0a);
-        if (rel >= 0) nlIdx = this._scanByte + rel;
-      }
-      if (nlIdx < 0) {
-        // Sealed pieces are immutable, so scanned bytes are never rescanned;
-        // in the open piece the scan resumes where the write cursor was.
-        this._scanByte = len;
-        if (this._scanPiece !== this._pieces.length - 1) {
-          this._scanPiece++;
-          this._scanByte = 0;
-        }
-        continue;
-      }
-      // A newline byte never appears inside a multi-byte sequence, so
-      // everything up to it is whole characters.
-      if (this._lineIsBlank(this._scanPiece, nlIdx)) {
-        const event = this._flushEvent();
-        if (event !== null) events.push(event);
-      } else {
-        const line = stripCr(this._takeLine(this._scanPiece, nlIdx));
-        const trimmedLine = line.trim();
-        if (trimmedLine === '') {
-          const event = this._flushEvent();
-          if (event !== null) events.push(event);
+  private _appendPending(bytes: Uint8Array, start = 0, end = bytes.length): void {
+    const length = end - start;
+    if (length <= 0) return;
+    if (this._pending.length === 0) {
+      if (length <= 256 && this._scratchLen + length <= this._scratch.length) {
+        if (length <= 64) {
+          for (let i = 0; i < length; i++) this._scratch[this._scratchLen + i] = bytes[start + i];
         } else {
-          const data = extractData(trimmedLine);
-          if (data !== null) this._appendData(data);
+          this._scratch.set(bytes.subarray(start, end), this._scratchLen);
         }
+        this._scratchLen += length;
+        this._pendingBytes += length;
+        return;
       }
-      this._lineStartPiece = this._scanPiece;
-      this._lineStartByte = nlIdx + 1;
-      this._scanByte = nlIdx + 1;
+      if (this._scratchLen > 0) {
+        this._pending.push(this._scratch.slice(0, this._scratchLen));
+        this._scratchLen = 0;
+      }
     }
-    this._compact();
-    return events;
+    this._pending.push(start === 0 && end === bytes.length ? bytes : bytes.subarray(start, end));
+    this._pendingBytes += length;
   }
 
-  // Byte-level blank check: true when every byte of the line is ASCII
-  // whitespace, exactly matching `line.trim() === ''` for ASCII-only lines.
-  // Lines with any other byte are decoded, where string trim preserves
-  // Unicode whitespace parity.
-  private _lineIsBlank(endPiece: number, endByte: number): boolean {
-    for (let i = this._lineStartPiece; i <= endPiece; i++) {
-      const piece = this._pieces[i];
-      const from = i === this._lineStartPiece ? this._lineStartByte : 0;
-      const to = i === endPiece ? endByte : this._pieceLen(i);
-      for (let j = from; j < to; j++) {
-        const b = piece[j];
-        if (b !== 0x20 && b !== 0x09 && b !== 0x0b && b !== 0x0c && b !== 0x0d) return false;
+  private _processPendingLine(events: string[]): void {
+    const pieces = this._pending;
+    const total = this._pendingBytes;
+    const scratchLen = this._scratchLen;
+    this._pending = [];
+    this._pendingBytes = 0;
+    this._scratchLen = 0;
+    if (pieces.length === 0) {
+      this._processSingleLine(this._scratch, 0, scratchLen, events);
+    } else {
+      this._processPieceLine(pieces, total, events);
+    }
+  }
+
+  private _processSingleLine(bytes: Uint8Array, lineStart: number, lineEnd: number, events: string[]): void {
+    let start = lineStart;
+    let end = lineEnd;
+    while (start < end && isAsciiWhitespace(bytes[start])) start++;
+    while (end > start && isAsciiWhitespace(bytes[end - 1])) end--;
+
+    if (start === end) {
+      const event = this._flushEvent();
+      if (event !== null) events.push(event);
+      return;
+    }
+
+    if (bytes[start] >= 0x80) {
+      this._processDecodedLine(this._decoder.decode(bytes.subarray(lineStart, lineEnd)), events);
+      return;
+    }
+
+    if (
+      end - start < DATA_PREFIX.length ||
+      bytes[start] !== 0x64 ||
+      bytes[start + 1] !== 0x61 ||
+      bytes[start + 2] !== 0x74 ||
+      bytes[start + 3] !== 0x61 ||
+      bytes[start + 4] !== 0x3a
+    ) return;
+
+    if (bytes[end - 1] >= 0x80) {
+      this._processDecodedLine(this._decoder.decode(bytes.subarray(lineStart, lineEnd)), events);
+      return;
+    }
+    let dataStart = start + DATA_PREFIX.length;
+    if (dataStart < end && bytes[dataStart] === 0x20) dataStart++;
+    this._appendData(this._decoder.decode(bytes.subarray(dataStart, end)));
+  }
+
+  private _processPieceLine(pieces: Uint8Array[], total: number, events: string[]): void {
+    const [start, end] = this._asciiTrimRange(pieces, total);
+    if (start === end) {
+      const event = this._flushEvent();
+      if (event !== null) events.push(event);
+      return;
+    }
+
+    if (this._byteAt(pieces, start) >= 0x80) {
+      this._processDecodedLine(this._decodeRange(pieces, 0, total), events);
+      return;
+    }
+
+    if (!this._hasDataPrefix(pieces, start, end)) return;
+
+    if (this._byteAt(pieces, end - 1) >= 0x80) {
+      this._processDecodedLine(this._decodeRange(pieces, 0, total), events);
+      return;
+    }
+    let dataStart = start + DATA_PREFIX.length;
+    if (dataStart < end && this._byteAt(pieces, dataStart) === 0x20) dataStart++;
+    this._appendData(this._decodeRange(pieces, dataStart, end));
+  }
+
+  private _processDecodedLine(line: string, events: string[]): void {
+    const trimmed = line.trim();
+    if (trimmed === '') {
+      const event = this._flushEvent();
+      if (event !== null) events.push(event);
+      return;
+    }
+    const data = extractData(trimmed);
+    if (data !== null) this._appendData(data);
+  }
+
+  private _asciiTrimRange(pieces: Uint8Array[], total: number): [number, number] {
+    let start = 0;
+    leading: for (const piece of pieces) {
+      for (let i = 0; i < piece.length; i++) {
+        if (!isAsciiWhitespace(piece[i])) break leading;
+        start++;
       }
+    }
+
+    if (start === total) return [start, start];
+
+    let end = total;
+    trailing: for (let i = pieces.length - 1; i >= 0; i--) {
+      const piece = pieces[i];
+      for (let j = piece.length - 1; j >= 0; j--) {
+        if (end <= start || !isAsciiWhitespace(piece[j])) break trailing;
+        end--;
+      }
+    }
+    return [start, end];
+  }
+
+  private _hasDataPrefix(pieces: Uint8Array[], start: number, end: number): boolean {
+    if (end - start < DATA_PREFIX.length) return false;
+    for (let i = 0; i < DATA_PREFIX.length; i++) {
+      if (this._byteAt(pieces, start + i) !== DATA_PREFIX[i]) return false;
     }
     return true;
   }
 
-  // Extract and decode the line up to (piece, byte). Multi-byte sequences
-  // split across chunks are contiguous (or concatenated across pieces) before
-  // decoding, exactly as a streaming decoder would decode them.
-  private _takeLine(endPiece: number, endByte: number): string {
-    const startPiece = this._lineStartPiece;
-    const startByte = this._lineStartByte;
-    if (startPiece === endPiece) {
-      const piece = this._pieces[startPiece];
-      if (!piece) return '';
-      return this._decoder.decode(piece.subarray(startByte, endByte));
+  private _byteAt(pieces: Uint8Array[], offset: number): number {
+    let base = 0;
+    for (const piece of pieces) {
+      if (offset < base + piece.length) return piece[offset - base];
+      base += piece.length;
     }
-    let length = this._pieceLen(startPiece) - startByte;
-    for (let i = startPiece + 1; i < endPiece; i++) length += this._pieceLen(i);
-    length += endByte;
-    const bytes = new Uint8Array(length);
-    let offset = 0;
-    for (let i = startPiece; i <= endPiece; i++) {
-      const piece = this._pieces[i];
-      const from = i === startPiece ? startByte : 0;
-      const to = i === endPiece ? endByte : this._pieceLen(i);
-      bytes.set(piece.subarray(from, to), offset);
-      offset += to - from;
-    }
-    return this._decoder.decode(bytes.subarray(0, offset));
+    return -1;
   }
 
-  /** Drop fully consumed sealed pieces once enough have accumulated. */
-  private _compact(): void {
-    if (this._lineStartPiece < 8) return;
-    this._pieces = this._pieces.slice(this._lineStartPiece);
-    this._scanPiece -= this._lineStartPiece;
-    this._lineStartPiece = 0;
+  private _decodeRange(pieces: Uint8Array[], start: number, end: number): string {
+    if (start >= end) return '';
+    const parts: string[] = [];
+    let base = 0;
+    let runBuffer: ArrayBufferLike | null = null;
+    let runStartByte = 0;
+    let runEndByte = 0;
+    let runEndLogical = 0;
+
+    const flushRun = (stream: boolean): void => {
+      if (runBuffer === null) return;
+      const bytes = new Uint8Array(runBuffer, runStartByte, runEndByte - runStartByte);
+      parts.push(this._decoder.decode(bytes, { stream }));
+      runBuffer = null;
+    };
+
+    for (const piece of pieces) {
+      const next = base + piece.length;
+      if (next > start && base < end) {
+        const from = Math.max(start - base, 0);
+        const to = Math.min(end - base, piece.length);
+        if (to > from) {
+          const absoluteStart = piece.byteOffset + from;
+          const absoluteEnd = piece.byteOffset + to;
+          const logicalEnd = base + to;
+          if (
+            runBuffer === piece.buffer &&
+            absoluteStart === runEndByte &&
+            base + from === runEndLogical
+          ) {
+            runEndByte = absoluteEnd;
+            runEndLogical = logicalEnd;
+          } else {
+            flushRun(true);
+            runBuffer = piece.buffer;
+            runStartByte = absoluteStart;
+            runEndByte = absoluteEnd;
+            runEndLogical = logicalEnd;
+          }
+          if (logicalEnd === end) break;
+        }
+      }
+      base = next;
+    }
+    flushRun(false);
+    return parts.length === 1 ? parts[0] : parts.join('');
   }
 
   private _appendData(data: string): void {
@@ -198,8 +260,18 @@ export class SSEDecoder {
   }
 }
 
-function stripCr(line: string): string {
-  return line.endsWith('\r') ? line.slice(0, -1) : line;
+function indexOfNewline(bytes: Uint8Array, start: number): number {
+  if (bytes.length - start <= 64) {
+    for (let i = start; i < bytes.length; i++) {
+      if (bytes[i] === 0x0a) return i;
+    }
+    return -1;
+  }
+  return bytes.indexOf(0x0a, start);
+}
+
+function isAsciiWhitespace(byte: number): boolean {
+  return byte === 0x20 || byte === 0x09 || byte === 0x0b || byte === 0x0c || byte === 0x0d;
 }
 
 function extractData(line: string): string | null {

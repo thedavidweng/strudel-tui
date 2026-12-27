@@ -1,5 +1,5 @@
 import { describe, test, expect, afterEach } from 'bun:test';
-import { OpenAIClient } from '../src/llm/OpenAIClient';
+import { OpenAIClient, fetchModels } from '../src/llm/OpenAIClient';
 
 function makeSSEStream(lines: string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -128,5 +128,36 @@ describe('OpenAIClient', () => {
       expect(toolCallEnd).not.toBeNull();
       expect(toolCallEnd!.name).toBe('play_pattern');
     });
+
+    test('flushes pending tool calls when the stream ends without a terminal chunk', async () => {
+      const sse = [
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_eof","type":"function","function":{"name":"stop_playback","arguments":"{}"}}]},"finish_reason":null}]}',
+      ];
+      globalThis.fetch = (() => Promise.resolve(makeResponse(makeSSEStream(sse)))) as unknown as typeof fetch;
+
+      const client = new OpenAIClient({
+        apiKey: 'sk-test',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'test-model',
+      });
+
+      const ends: string[] = [];
+      for await (const ev of client.streamChat([{ role: 'user', content: 'stop' }])) {
+        if (ev.type === 'tool_call_end') ends.push(ev.id);
+      }
+      expect(ends).toEqual(['call_eof']);
+    });
+  });
+
+  test('fetchModels passes an optional abort signal to fetch', async () => {
+    const controller = new AbortController();
+    let seenSignal: AbortSignal | undefined;
+    globalThis.fetch = ((_url: string, init?: RequestInit) => {
+      seenSignal = init?.signal ?? undefined;
+      return Promise.resolve(new Response(JSON.stringify({ data: [] })));
+    }) as unknown as typeof fetch;
+
+    await fetchModels('sk-test', 'https://api.example.com/v1', controller.signal);
+    expect(seenSignal).toBe(controller.signal);
   });
 });

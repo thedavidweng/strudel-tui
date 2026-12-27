@@ -214,6 +214,36 @@ describe('LLMAdapter', () => {
       expect(doneMessage).toBe('Done, two edits.');
     });
 
+    test('EOF-flushed tool calls execute exactly once', async () => {
+      const state = sequencedFetch([
+        [
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_eof","type":"function","function":{"name":"stop_playback","arguments":"{}"}}]},"finish_reason":null}]}',
+        ],
+        [
+          'data: {"choices":[{"delta":{"content":"Stopped."},"finish_reason":null}]}',
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+          'data: [DONE]',
+        ],
+      ]);
+
+      const adapter = new LLMAdapter(executor, patterns, {
+        apiKey: 'sk-test',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'test-model',
+      });
+
+      const toolCalls: string[] = [];
+      let doneMessage = '';
+      await adapter.processMessageStreaming('stop', '', (ev) => {
+        if (ev.type === 'tool_call') toolCalls.push(ev.name);
+        if (ev.type === 'done') doneMessage = ev.response.message;
+      });
+
+      expect(state.calls).toBe(2);
+      expect(toolCalls).toEqual(['stop_playback']);
+      expect(doneMessage).toBe('Stopped.');
+    });
+
     test('text from multiple rounds is combined', async () => {
       const state = sequencedFetch([
         [
