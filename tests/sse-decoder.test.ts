@@ -68,6 +68,26 @@ describe('SSEDecoder', () => {
     expect(feedAll(d, [encode('data: a\n\ndata: b\n\ndata: c\n\n')])).toEqual(['a', 'b', 'c']);
   });
 
+  test('unicode whitespace-only lines dispatch blank-line events', () => {
+    const d = new SSEDecoder();
+    expect(feedAll(d, [encode('data: first\n\u00a0\n\u2003\ndata: second\n\n')])).toEqual(['first', 'second']);
+  });
+
+  test('unicode whitespace around data lines matches string trim parity', () => {
+    const d = new SSEDecoder();
+    expect(feedAll(d, [encode('\u00a0data: padded\u2003\n\n')])).toEqual(['padded']);
+  });
+
+  test('data prefix split across arbitrary byte boundaries', () => {
+    const d = new SSEDecoder();
+    expect(feedAll(d, [encode('da'), encode('t'), encode('a: split\n\n')])).toEqual(['split']);
+  });
+
+  test('trailing ASCII whitespace is trimmed before decoding data', () => {
+    const d = new SSEDecoder();
+    expect(feedAll(d, [encode('data: value \t\r\n\n')])).toEqual(['value']);
+  });
+
   test('handles multi-byte UTF-8 split across pushes', () => {
     const d = new SSEDecoder();
     expect(feedAll(d, [
@@ -75,6 +95,14 @@ describe('SSEDecoder', () => {
       new Uint8Array([0xc3]),
       new Uint8Array([0xa9, 0x0a, 0x0a]),
     ])).toEqual(['café']);
+  });
+
+  test('exact parity at every two-chunk byte boundary', () => {
+    const raw = encode('data: café\n\u00a0\ndata: zweite\n\n');
+    for (let split = 1; split < raw.length; split++) {
+      const d = new SSEDecoder();
+      expect(feedAll(d, [raw.subarray(0, split), raw.subarray(split)])).toEqual(['café', 'zweite']);
+    }
   });
 
   test('handles multi-byte UTF-8 completed just before flush', () => {

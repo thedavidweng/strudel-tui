@@ -66,6 +66,16 @@ describe('ChatCompletionDecoder', () => {
     ]);
   });
 
+  test('flush emits pending tool calls at EOF without a done event', () => {
+    const d = new ChatCompletionDecoder();
+    d.push(chunk({ tool_calls: [{ index: 0, id: 'c1', function: { name: 'f', arguments: '{"a"' } }] }));
+    d.push(chunk({ tool_calls: [{ index: 0, function: { arguments: ':1}' } }] }));
+    expect(d.flush()).toEqual([
+      { type: 'tool_call_end', id: 'c1', name: 'f', arguments: '{"a":1}' },
+    ]);
+    expect(d.flush()).toEqual([]);
+  });
+
   test('tracks multiple parallel tool calls by index', () => {
     const d = new ChatCompletionDecoder();
     d.push(chunk({ tool_calls: [{ index: 0, id: 'a', function: { name: 'fa', arguments: '1' } }] }));
