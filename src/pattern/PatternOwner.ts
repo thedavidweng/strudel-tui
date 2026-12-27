@@ -47,7 +47,7 @@ export class PatternOwner {
 
   set(pattern: string): void {
     if (this._index < this._stack.length - 1) {
-      this._stack = this._stack.slice(0, this._index + 1);
+      this._stack.length = this._index + 1;
     }
     this._stack.push({ pattern, timestamp: Date.now() });
     this._index = this._stack.length - 1;

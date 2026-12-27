@@ -80,6 +80,22 @@ describe('ToolExecutor', () => {
       const result = await executor.executeTool('nonexistent_tool', {});
       expect(result).toContain('Unknown tool');
     });
+
+    test('executeToolResult exposes structured success and failure', async () => {
+      const valid = await executor.executeToolResult('set_pattern', { code: 's("bd sn")' });
+      expect(valid).toEqual({ message: 'Pattern set: s("bd sn")', ok: true });
+
+      const invalid = await executor.executeToolResult('set_pattern', { code: 's("bd sn"' });
+      expect(invalid.ok).toBe(false);
+      expect(invalid.error).toBe(invalid.message);
+      expect(invalid.message).toContain('Invalid pattern');
+    });
+
+    test('executeTool keeps returning only the result message', async () => {
+      const structured = await executor.executeToolResult('validate_pattern', { code: 's("bd sn"' });
+      const legacy = await executor.executeTool('validate_pattern', { code: 's("bd sn"' });
+      expect(legacy).toBe(structured.message);
+    });
   });
 
   describe('edit_pattern tool', () => {

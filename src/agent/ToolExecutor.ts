@@ -1,12 +1,23 @@
-// Thin tool dispatch over the pattern domain: every stateful operation
-// lives in PatternService; this class only adapts tool-call arguments
-// to service methods and formats results, plus audio playback control.
 import { PatternService } from '../pattern/PatternService.js';
 import { PatternOwner } from '../pattern/PatternOwner.js';
 
 export interface AudioControl {
   play(code: string): Promise<'playing' | 'awaiting-browser'>;
   stop(): Promise<void>;
+}
+
+export interface ToolExecutionResult {
+  message: string;
+  ok: boolean;
+  error?: string;
+}
+
+function success(message: string): ToolExecutionResult {
+  return { message, ok: true };
+}
+
+function failure(message: string): ToolExecutionResult {
+  return { message, ok: false, error: message };
 }
 
 export class ToolExecutor {
@@ -19,16 +30,22 @@ export class ToolExecutor {
   }
 
   async executeTool(name: string, args: Record<string, any>): Promise<string> {
+    return (await this.executeToolResult(name, args)).message;
+  }
+
+  async executeToolResult(name: string, args: Record<string, any>): Promise<ToolExecutionResult> {
     const svc = this._service;
     switch (name) {
       case 'play_pattern': {
         if (args.code) {
-          const invalid = svc.validateAndSet(args.code, 'Invalid pattern');
-          if (invalid) return invalid;
-          return `Pattern set. ${await this._startPlayback(args.code)}`;
+          const validation = svc.validateAndSetResult(args.code, 'Invalid pattern');
+          if (validation.ok === false) return failure(validation.error);
+          const playback = await this._startPlayback(args.code);
+          const message = `Pattern set. ${playback.message}`;
+          return playback.ok ? success(message) : failure(message);
         }
         if (!svc.current.trim()) {
-          return 'No pattern to play.';
+          return failure('No pattern to play.');
         }
         return await this._startPlayback(svc.current);
       }
@@ -39,86 +56,86 @@ export class ToolExecutor {
             console.warn('[ToolExecutor] audio.stop failed:', err instanceof Error ? err.message : err);
           }
         }
-        return 'Playback stopped.';
+        return success('Playback stopped.');
 
       case 'validate_pattern': {
         const result = svc.validate(args.code);
         if (result.valid) {
-          return 'Valid pattern.';
+          return success('Valid pattern.');
         }
-        return `Invalid: ${result.errors?.map(e => e.message).join('; ')}`;
+        return failure(`Invalid: ${result.errors?.map(e => e.message).join('; ')}`);
       }
 
       case 'generate_pattern': {
         const pattern = svc.generate(args.description);
-        return `Generated: ${pattern}`;
+        return success(`Generated: ${pattern}`);
       }
 
       case 'edit_pattern': {
         if (args.code) {
-          const invalid = svc.validateAndSet(args.code, 'Invalid pattern');
-          if (invalid) return invalid;
-          return `Pattern edited: ${args.code}`;
+          const validation = svc.validateAndSetResult(args.code, 'Invalid pattern');
+          if (validation.ok === false) return failure(validation.error);
+          return success(`Pattern edited: ${args.code}`);
         }
         const edited = svc.edit(args.instruction ?? '');
         if (edited === null) {
-          return 'Could not apply that edit. Try being more specific or edit the pattern directly.';
+          return failure('Could not apply that edit. Try being more specific or edit the pattern directly.');
         }
-        const invalid = svc.validateAndSet(edited, 'Edit produced invalid pattern');
-        if (invalid) return invalid;
-        return `Pattern edited: ${edited}`;
+        const validation = svc.validateAndSetResult(edited, 'Edit produced invalid pattern');
+        if (validation.ok === false) return failure(validation.error);
+        return success(`Pattern edited: ${edited}`);
       }
 
       case 'set_pattern': {
-        const invalid = svc.validateAndSet(args.code, 'Invalid pattern');
-        if (invalid) return invalid;
-        return `Pattern set: ${args.code}`;
+        const validation = svc.validateAndSetResult(args.code, 'Invalid pattern');
+        if (validation.ok === false) return failure(validation.error);
+        return success(`Pattern set: ${args.code}`);
       }
 
       case 'get_pattern_info': {
         const info = await svc.info();
-        return info ?? (svc.current.trim() ? 'Could not analyze pattern.' : 'No pattern loaded.');
+        if (info) return success(info);
+        return failure(svc.current.trim() ? 'Could not analyze pattern.' : 'No pattern loaded.');
       }
 
       case 'list_patterns': {
         const patterns = await svc.list();
-        if (patterns.length === 0) return 'No pattern files found.';
-        return `Available patterns:\n${patterns.map(p => `  - ${p.name}${p.source === 'user' ? ' (user)' : ''}`).join('\n')}`;
+        if (patterns.length === 0) return success('No pattern files found.');
+        return success(`Available patterns:\n${patterns.map(p => `  - ${p.name}${p.source === 'user' ? ' (user)' : ''}`).join('\n')}`);
       }
 
       case 'load_pattern': {
-        try {
-          const code = await svc.load(args.name);
-          return `Loaded "${args.name}": ${code}`;
-        } catch (err: unknown) {
-          return `Could not load pattern: ${err instanceof Error ? err.message : String(err)}`;
+        const loaded = await svc.loadResult(args.name);
+        if (loaded.ok === false) {
+          return failure(`Could not load pattern: ${loaded.error}`);
         }
+        return success(`Loaded "${args.name}": ${loaded.code}`);
       }
 
       case 'save_pattern': {
-        if (!svc.current.trim()) return 'No pattern to save.';
+        if (!svc.current.trim()) return failure('No pattern to save.');
         try {
           await svc.save(args.name);
-          return `Pattern saved as "${args.name}" in ${svc.userPatternDir}.`;
+          return success(`Pattern saved as "${args.name}" in ${svc.userPatternDir}.`);
         } catch (err: unknown) {
-          return `Could not save pattern: ${err instanceof Error ? err.message : String(err)}`;
+          return failure(`Could not save pattern: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
 
       default:
-        return `Unknown tool: ${name}`;
+        return failure(`Unknown tool: ${name}`);
     }
   }
 
-  private async _startPlayback(code: string): Promise<string> {
-    if (!this._audio) return `Playing: ${code}`;
+  private async _startPlayback(code: string): Promise<ToolExecutionResult> {
+    if (!this._audio) return success(`Playing: ${code}`);
     try {
       const result = await this._audio.play(code);
       return result === 'awaiting-browser'
-        ? 'A browser tab has been opened for audio — playback starts once the user clicks "Enable audio" there.'
-        : `Playing: ${code}`;
+        ? success('A browser tab has been opened for audio — playback starts once the user clicks "Enable audio" there.')
+        : success(`Playing: ${code}`);
     } catch (err: unknown) {
-      return `Audio playback failed: ${err instanceof Error ? err.message : String(err)}`;
+      return failure(`Audio playback failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 }

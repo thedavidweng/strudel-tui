@@ -1,6 +1,7 @@
 import { transpiler } from '@strudel/transpiler';
 
 const VALIDATION_CACHE_LIMIT = 64;
+const VALIDATION_CACHE = new Map<string, ValidationResult>();
 const SCALES: number[][] = [
   [0, 2, 4, 5, 7, 9, 11],
   [0, 2, 3, 5, 7, 8, 10],
@@ -24,21 +25,19 @@ export interface ValidationResult {
 }
 
 export class PatternSyntax {
-  private _validationCache = new Map<string, ValidationResult>();
-
   validate(code: string): ValidationResult {
-    const cached = this._validationCache.get(code);
+    const cached = VALIDATION_CACHE.get(code);
     if (cached) {
-      this._validationCache.delete(code);
-      this._validationCache.set(code, cached);
+      VALIDATION_CACHE.delete(code);
+      VALIDATION_CACHE.set(code, cached);
       return cached;
     }
 
     const result = this._validateUncached(code);
-    this._validationCache.set(code, result);
-    if (this._validationCache.size > VALIDATION_CACHE_LIMIT) {
-      const oldest = this._validationCache.keys().next().value;
-      if (oldest !== undefined) this._validationCache.delete(oldest);
+    VALIDATION_CACHE.set(code, result);
+    if (VALIDATION_CACHE.size > VALIDATION_CACHE_LIMIT) {
+      const oldest = VALIDATION_CACHE.keys().next().value;
+      if (oldest !== undefined) VALIDATION_CACHE.delete(oldest);
     }
     return result;
   }

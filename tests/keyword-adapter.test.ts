@@ -192,6 +192,34 @@ describe('KeywordAdapter', () => {
     });
   });
 
+  test('uses structured success instead of an error-looking message prefix', async () => {
+    const structured = {
+      executeTool: async () => {
+        throw new Error('legacy executeTool path should not be used');
+      },
+      executeToolResult: async () => ({ message: 'Invalid-looking success', ok: true }),
+    } as unknown as ToolExecutor;
+    const structuredAdapter = new KeywordAdapter(structured, patterns);
+    const response = await structuredAdapter.processMessage('s("bd sn")');
+    expect(response.action).toBe('pattern');
+    expect(response.message).toBe('Pattern set.');
+    expect(response.error).toBeUndefined();
+  });
+
+  test('uses structured failure instead of a valid-looking message prefix', async () => {
+    patterns.set('s("bd sn")');
+    const structured = {
+      executeTool: async () => {
+        throw new Error('legacy executeTool path should not be used');
+      },
+      executeToolResult: async () => ({ message: 'Valid pattern.', ok: false, error: 'domain validation failed' }),
+    } as unknown as ToolExecutor;
+    const structuredAdapter = new KeywordAdapter(structured, patterns);
+    const response = await structuredAdapter.processMessage('validate');
+    expect(response.action).toBe('validate');
+    expect(response.error).toBe('domain validation failed');
+  });
+
   test('a tool that throws becomes an error response', async () => {
     const failing = {
       executeTool: async () => {

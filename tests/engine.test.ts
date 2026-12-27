@@ -49,6 +49,13 @@ describe('PatternSyntax', () => {
       const second = syntax.validate('s("cache test")');
       expect(second).toBe(first);
     });
+
+    test('shares cached validation results across instances', () => {
+      const code = 's("shared cache test")';
+      const first = new PatternSyntax().validate(code);
+      const second = new PatternSyntax().validate(code);
+      expect(second).toBe(first);
+    });
   });
 
   describe('generateFromSeed()', () => {

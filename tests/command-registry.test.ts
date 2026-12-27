@@ -88,6 +88,20 @@ describe('CommandParser', () => {
     expect(parseCommand('/make a beat')).toEqual({ type: 'generate', description: 'a beat' });
   });
 
+  test('keywords are case-insensitive', () => {
+    expect(parseCommand('HeLp').type).toBe('help');
+    expect(parseCommand('MAKE a beat')).toEqual({ type: 'generate', description: 'a beat' });
+  });
+
+  test('no-arg commands take precedence over trailing text', () => {
+    expect(parseCommand('help make a beat').type).toBe('help');
+    expect(parseCommand('play load acid').type).toBe('play');
+  });
+
+  test('slash whitespace still carries the command intent', () => {
+    expect(parseCommand('/  make a beat')).toEqual({ type: 'generate', description: 'a beat' });
+  });
+
   test('non-command input is pattern code', () => {
     expect(parseCommand('s("bd sn")')).toEqual({ type: 'pattern', code: 's("bd sn")' });
   });

@@ -21,6 +21,14 @@ describe('PatternService', () => {
     expect(svc.current).toBe('');
   });
 
+  test('validateAndSetResult returns structured success and failure', () => {
+    const svc = PatternService.create('');
+    expect(svc.validateAndSetResult('s("bd")', 'Invalid pattern')).toEqual({ ok: true });
+    const invalid = svc.validateAndSetResult('s("bd', 'Invalid pattern');
+    expect(invalid.ok).toBe(false);
+    if (invalid.ok === false) expect(invalid.error).toContain('Invalid pattern');
+  });
+
   test('generate sets a deterministic pattern from the seed', () => {
     const svc = PatternService.create('');
     const a = svc.generate('a drum beat');
@@ -66,5 +74,17 @@ describe('PatternService', () => {
     const code = await svc2.load(name);
     expect(code).toBe('s("bd sn hh")');
     expect(svc2.current).toBe('s("bd sn hh")');
+  });
+
+  test('loadResult returns structured success and failure', async () => {
+    const svc = PatternService.create('s("bd hh")');
+    const name = `test-load-result-${Date.now()}`;
+    await svc.save(name);
+
+    const svc2 = PatternService.create('');
+    expect(await svc2.loadResult(name)).toEqual({ ok: true, code: 's("bd hh")' });
+    const missing = await svc2.loadResult(`${name}-missing`);
+    expect(missing.ok).toBe(false);
+    if (missing.ok === false) expect(missing.error).toContain('No pattern named');
   });
 });
