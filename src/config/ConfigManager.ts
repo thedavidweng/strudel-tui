@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -69,9 +69,6 @@ export class ConfigManager {
   }
 
   private load(): StrudelConfig {
-    if (!existsSync(CONFIG_FILE)) {
-      return {};
-    }
     try {
       const raw = readFileSync(CONFIG_FILE, 'utf-8');
       return JSON.parse(raw);
@@ -81,11 +78,7 @@ export class ConfigManager {
   }
 
   private save(): void {
-    if (!existsSync(CONFIG_DIR)) {
-      mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
-    }
-    // Unique temp name: two processes saving concurrently must not
-    // collide on a shared `config.json.tmp` and serve a torn JSON.
+    mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
     const tmp = `${CONFIG_FILE}.${randomBytes(6).toString('hex')}.tmp`;
     (this.deps.writeFileSync ?? writeFileSync)(tmp, JSON.stringify(this.config, null, 2), {
       encoding: 'utf-8',

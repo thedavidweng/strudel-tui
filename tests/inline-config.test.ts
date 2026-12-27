@@ -38,6 +38,17 @@ describe('InlineConfig', () => {
     expect(text).toContain('m500');
   });
 
+  test('provider label cache source is stable across frames', () => {
+    const ic = makeComponent();
+    ic.render(80);
+    const cache = () =>
+      (ic as unknown as { _styledLabelCache: { source: readonly string[] | null } })._styledLabelCache;
+    const source = cache().source;
+    expect(source).not.toBeNull();
+    ic.render(80);
+    expect(cache().source).toBe(source);
+  });
+
   test('render output is stable in width and bordered', () => {
     const ic = makeComponent();
     const lines = ic.render(80);

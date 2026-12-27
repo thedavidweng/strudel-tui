@@ -1,30 +1,23 @@
 import { VENDOR_CDN_URL, VENDOR_SERVE_PATH, VENDOR_SRI_SHA384 } from './VendorAssetCache.js';
 
-/**
- * Single source of truth for the HTML/bootstrap both audio backends use.
- *
- * - BrowserBridge serves `bridgePage()` over its local HTTP server and can
- *   therefore point the engine script at the locally cached vendor route
- *   (`/vendor/strudel-web.js`), so warm starts need no network at all.
- * - The hidden-WebView backend in AudioController loads a data: URI with no
- *   local server, so it keeps the CDN URL — but the markup, pinned version
- *   and SHA-384 integrity hash all come from here, so the two engines can
- *   never drift apart.
- */
-
 function engineScriptTag(scriptSrc: string): string {
   return `<script src="${scriptSrc}" integrity="sha384-${VENDOR_SRI_SHA384}" crossorigin="anonymous"></script>`;
 }
 
-/** Script tag for a page served by the bridge itself (local vendor asset). */
 export function localEngineScriptTag(): string {
   return engineScriptTag(VENDOR_SERVE_PATH);
 }
 
-/** Script tag for a page without a local server (WebView data: URI). */
 export function cdnEngineScriptTag(): string {
   return engineScriptTag(VENDOR_CDN_URL);
 }
+
+const PATTERN_EVALUATOR_SNIPPET = `
+  async function evaluateStrudelPattern(code) {
+    const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
+    await new AsyncFunction(code)();
+  }
+`;
 
 export function webviewEnginePage(scriptTag: string): string {
   return `<!DOCTYPE html>
@@ -36,11 +29,10 @@ ${scriptTag}
   (async function() {
     try {
       await initStrudel();
+${PATTERN_EVALUATOR_SNIPPET}
       window.evaluatePattern = async function(code) {
         try {
-          const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
-          const fn = new AsyncFunction(code);
-          await fn();
+          await evaluateStrudelPattern(code);
           return { ok: true };
         } catch (err) {
           return { ok: false, error: String(err.message || err) };
@@ -95,12 +87,13 @@ ${scriptTag}
   let ready = false;
   let pending = null;
 
+${PATTERN_EVALUATOR_SNIPPET}
+
   function send(msg) { try { ws.send(JSON.stringify(msg)); } catch (e) {} }
 
   async function run(code) {
     try {
-      const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
-      await new AsyncFunction(code)();
+      await evaluateStrudelPattern(code);
       codeEl.textContent = code;
       statusEl.textContent = 'playing';
       send({ type: 'playing' });

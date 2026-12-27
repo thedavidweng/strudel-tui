@@ -14,6 +14,36 @@ const styleTextDim = chalk.hex(colors.textDim);
 const styleWarning = chalk.hex(colors.warning);
 const styleSuccess = chalk.hex(colors.success);
 
+const PROVIDER_LABELS = PROVIDERS.map((preset) => preset.label);
+const CONFIRM_LABELS = ['Yes, save', 'No, cancel'];
+const BORDER_VERTICAL = styleBorder('│');
+
+interface BorderStrings {
+  top: string;
+  separator: string;
+  bottom: string;
+}
+
+const borderCache = new Map<number, BorderStrings>();
+
+function borderStrings(width: number): BorderStrings {
+  let cached = borderCache.get(width);
+  if (!cached) {
+    const horizontal = '─'.repeat(width);
+    cached = {
+      top: styleBorder(`╭${horizontal}╮`),
+      separator: styleBorder(`├${horizontal}┤`),
+      bottom: styleBorder(`╰${horizontal}╯`),
+    };
+    if (borderCache.size >= 32) {
+      const oldest = borderCache.keys().next().value;
+      if (oldest !== undefined) borderCache.delete(oldest);
+    }
+    borderCache.set(width, cached);
+  }
+  return cached;
+}
+
 type Mode = 'config' | 'provider';
 
 /**
@@ -117,14 +147,15 @@ export class InlineConfig implements Component {
     const panelWidth = Math.min(width - 2, 60);
     const contentWidth = panelWidth;
 
-    lines.push(styleBorder('╭' + '─'.repeat(panelWidth) + '╮'));
+    const borders = borderStrings(panelWidth);
+    lines.push(borders.top);
 
     const title = w.mode === 'provider' ? 'Switch Provider' : 'AI Configuration';
     const escHint = '(esc to cancel)';
     const headerContent = stylePrimaryBold(` ${title} `) + styleTextDim(escHint);
     lines.push(this._borderLine(headerContent, contentWidth));
 
-    lines.push(styleBorder('├' + '─'.repeat(panelWidth) + '┤'));
+    lines.push(borders.separator);
 
     if (w.step === 'select-model' && w.fetchError) {
       lines.push(this._borderLine(styleWarning(` ${w.fetchError}`), contentWidth));
@@ -137,7 +168,7 @@ export class InlineConfig implements Component {
           lines,
           contentWidth,
           ' Select an AI provider:',
-          PROVIDERS.map((preset) => preset.label),
+          PROVIDER_LABELS,
           ' Arrow keys to navigate, Enter to select',
         );
         break;
@@ -168,7 +199,7 @@ export class InlineConfig implements Component {
         break;
     }
 
-    lines.push(styleBorder('╰' + '─'.repeat(panelWidth) + '╯'));
+    lines.push(borders.bottom);
 
     return lines;
   }
@@ -191,7 +222,7 @@ export class InlineConfig implements Component {
     return cache[i]!;
   }
 
-  private _renderSelectableList(lines: string[], cw: number, title: string, items: string[], hint: string): void {
+  private _renderSelectableList(lines: string[], cw: number, title: string, items: readonly string[], hint: string): void {
     if (title) {
       lines.push(this._borderLine(styleText(title), cw));
       lines.push(this._borderLine('', cw));
@@ -254,12 +285,12 @@ export class InlineConfig implements Component {
     lines.push(this._borderLine(styleText(' Save this configuration?'), cw));
     lines.push(this._borderLine('', cw));
 
-    this._renderSelectableList(lines, cw, '', ['Yes, save', 'No, cancel'], '');
+    this._renderSelectableList(lines, cw, '', CONFIRM_LABELS, '');
   }
 
   private _borderLine(content: string, contentWidth: number): string {
     const pad = Math.max(0, contentWidth - visibleWidth(content));
-    return styleBorder('│') + content + ' '.repeat(pad) + styleBorder('│');
+    return BORDER_VERTICAL + content + ' '.repeat(pad) + BORDER_VERTICAL;
   }
 
   invalidate(): void {

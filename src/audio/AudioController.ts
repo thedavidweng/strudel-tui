@@ -18,9 +18,6 @@ type ControllerState =
   | { tag: 'ready'; backend: Backend }
   | { tag: 'error'; message: string };
 
-const ENGINE_DATA_URI =
-  'data:text/html;base64,' + Buffer.from(webviewEnginePage(cdnEngineScriptTag())).toString('base64');
-
 export class AudioController {
   private _state: ControllerState = { tag: 'idle' };
   private _isPlaying = false;
@@ -110,7 +107,9 @@ export class AudioController {
       height: 1,
     });
 
-    await view.navigate(ENGINE_DATA_URI);
+    const engineDataUri =
+      'data:text/html;base64,' + Buffer.from(webviewEnginePage(cdnEngineScriptTag())).toString('base64');
+    await view.navigate(engineDataUri);
 
     const ready = await this._waitForReady(view, 15_000);
     if (!ready) {

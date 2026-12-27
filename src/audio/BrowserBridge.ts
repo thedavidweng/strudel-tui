@@ -2,19 +2,6 @@ import { randomBytes } from 'node:crypto';
 import { bridgePage as engineBridgePage, localEngineScriptTag } from './EnginePage.js';
 import { VENDOR_SERVE_PATH, VENDOR_CDN_URL, vendorAssetResponse, ensureVendorAsset } from './VendorAssetCache.js';
 
-/**
- * Audio backend that drives Strudel's WebAudio engine in a browser tab.
- *
- * The TUI cannot produce sound itself, so this serves a small page on
- * 127.0.0.1 that loads @strudel/web and connects back over WebSocket. The
- * TUI pushes play/stop over that socket, which makes live editing work: a
- * new pattern replaces the running one without touching the browser again.
- *
- * Browsers refuse to start audio without a user gesture, so the page shows
- * an "Enable audio" button once; code sent before that is queued and played
- * as soon as the user clicks.
- */
-
 export type BridgeStatus =
   | { type: 'waiting' }
   | { type: 'ready' }
@@ -29,6 +16,8 @@ interface BridgeSocketData {
   authorized: boolean;
 }
 
+const BRIDGE_PAGE_HEADERS = { 'Content-Type': 'text/html; charset=utf-8' } as const;
+
 export class BrowserBridge {
   private _server: ReturnType<typeof Bun.serve> | null = null;
   private _client: Bun.ServerWebSocket<BridgeSocketData> | null = null;
@@ -41,14 +30,14 @@ export class BrowserBridge {
     this._onStatus = onStatus;
   }
 
-  /** Starts the local server. Does not open a browser yet. */
   start(): void {
     if (this._server) return;
 
-    // Warm the vendor cache in the background so the first page load is local.
     void ensureVendorAsset().catch(() => {
-      // Offline first start: the route retries when the page actually loads.
+      // The vendor route retries when the page loads.
     });
+
+    const page = engineBridgePage(this._token, localEngineScriptTag());
 
     this._server = Bun.serve<BridgeSocketData, never>({
       hostname: '127.0.0.1',
@@ -68,21 +57,16 @@ export class BrowserBridge {
           try {
             return await vendorAssetResponse();
           } catch {
-            // First run offline or CDN unreachable from this machine: hand the
-            // browser the pinned CDN URL directly — its SRI hash still applies.
             return Response.redirect(VENDOR_CDN_URL, 302);
           }
         }
         if (url.pathname === '/') {
-          return new Response(engineBridgePage(this._token, localEngineScriptTag()), {
-            headers: { 'Content-Type': 'text/html; charset=utf-8' },
-          });
+          return new Response(page, { headers: BRIDGE_PAGE_HEADERS });
         }
         return new Response('not found', { status: 404 });
       },
       websocket: {
         open: (ws) => {
-          // Latest tab wins; a stale tab would race play/stop otherwise.
           if (this._client) {
             try {
               this._client.close();
@@ -118,10 +102,7 @@ export class BrowserBridge {
     return this._client !== null;
   }
 
-  /**
-   * Plays code in the connected tab, or queues it until the user enables
-   * audio there. Returns true if it was sent immediately.
-   */
+  /** Returns true when sent immediately; otherwise the code is queued for the next ready client. */
   play(code: string): boolean {
     if (this._client && this._clientReady) {
       this._client.send(JSON.stringify({ type: 'play', code }));
@@ -154,7 +135,6 @@ export class BrowserBridge {
     this._server = null;
   }
 
-  /** Opens the bridge page in the default browser. */
   openBrowser(): void {
     const url = this.url;
     const cmd =

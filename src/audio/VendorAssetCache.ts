@@ -1,28 +1,28 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-
-/**
- * Local cache for the pinned @strudel/web browser bundle.
- *
- * The audio engine page needs exactly one vendor asset:
- * `@strudel/web@1.2.6/dist/index.js`. Fetching it from the CDN on every
- * page load costs a network round-trip and breaks offline use, so the
- * bytes are cached under `${XDG_CACHE_HOME:-~/.cache}/strudel-tui/vendor/`
- * after a first download, and served from disk afterwards with zero
- * network fetches.
- *
- * Integrity is mandatory: the pinned SHA-384 is verified on every read,
- * a corrupt cache entry is deleted and refetched, and writes are atomic
- * (temp file + rename) so a crash mid-write can never leave a partial
- * file that a later run would serve.
- */
+import { dirname, join } from 'node:path';
 
 export const VENDOR_VERSION = '1.2.6';
 export const VENDOR_CDN_URL = `https://unpkg.com/@strudel/web@${VENDOR_VERSION}/dist/index.js`;
 export const VENDOR_SRI_SHA384 = '6SxFGprJU+pzaOgfaK+HU0ILOMhDKJ6O5uAExCh2wD/WtS5I4xa2cKZpaUuozLlq';
 export const VENDOR_SERVE_PATH = '/vendor/strudel-web.js';
+
+interface VendorMemoryCache {
+  path: string;
+  size: number;
+  mtimeMs: number;
+  ino: number;
+  bytes: Buffer;
+}
+
+const VENDOR_RESPONSE_HEADERS = {
+  'Content-Type': 'application/javascript; charset=utf-8',
+  'Cache-Control': 'public, max-age=31536000, immutable',
+} as const;
+
+let memoryCache: VendorMemoryCache | null = null;
+let inflight: Promise<Buffer> | null = null;
 
 export function vendorCacheDir(): string {
   const base = process.env.XDG_CACHE_HOME || join(homedir(), '.cache');
@@ -41,17 +41,42 @@ export function verifySri(data: Uint8Array): boolean {
   return sha384Base64(data) === VENDOR_SRI_SHA384;
 }
 
+function statMatches(cached: VendorMemoryCache, path: string): boolean {
+  if (cached.path !== path) return false;
+  try {
+    const stat = statSync(path);
+    return stat.size === cached.size && stat.mtimeMs === cached.mtimeMs && stat.ino === cached.ino;
+  } catch {
+    return false;
+  }
+}
+
+function cacheAsset(path: string, bytes: Buffer): void {
+  try {
+    const stat = statSync(path);
+    memoryCache = { path, size: stat.size, mtimeMs: stat.mtimeMs, ino: stat.ino, bytes };
+  } catch {
+    memoryCache = null;
+  }
+}
+
 /** Reads the cached asset if present and integrity-valid, else null. */
 export function readCachedAsset(): Buffer | null {
   const path = vendorCachePath();
-  if (!existsSync(path)) return null;
-  try {
-    const data = readFileSync(path);
-    if (verifySri(data)) return data;
-  } catch {
-    // Unreadable cache is treated as absent.
+  if (memoryCache) {
+    if (statMatches(memoryCache, path)) return memoryCache.bytes;
+    memoryCache = null;
   }
-  return null;
+
+  let data: Buffer;
+  try {
+    data = readFileSync(path);
+  } catch {
+    return null;
+  }
+  if (!verifySri(data)) return null;
+  cacheAsset(path, data);
+  return data;
 }
 
 async function downloadAsset(): Promise<Buffer> {
@@ -65,30 +90,26 @@ async function downloadAsset(): Promise<Buffer> {
 }
 
 function writeAtomic(path: string, data: Buffer): void {
-  mkdirSync(vendorCacheDir(), { recursive: true });
-  const tmp = join(vendorCacheDir(), `.strudel-web.js.${randomBytes(6).toString('hex')}.tmp`);
+  const dir = dirname(path);
+  mkdirSync(dir, { recursive: true });
+  const tmp = join(dir, `.strudel-web.js.${randomBytes(6).toString('hex')}.tmp`);
   writeFileSync(tmp, data);
   renameSync(tmp, path);
 }
 
-let inflight: Promise<Buffer> | null = null;
-
-/**
- * Returns the asset bytes, using the warm cache when valid and fetching
- * the pinned CDN URL exactly once otherwise. A corrupt cache entry is
- * removed and refetched automatically.
- */
 export async function ensureVendorAsset(): Promise<Buffer> {
   const cached = readCachedAsset();
   if (cached) return cached;
 
   if (!inflight) {
     inflight = (async () => {
+      const path = vendorCachePath();
       const data = await downloadAsset();
       try {
-        writeAtomic(vendorCachePath(), data);
+        writeAtomic(path, data);
+        cacheAsset(path, data);
       } catch {
-        // A cache write failure must not break audio: serve the bytes anyway.
+        // Serving the verified bytes is still correct when the disk is unwritable.
       }
       return data;
     })().finally(() => {
@@ -98,8 +119,9 @@ export async function ensureVendorAsset(): Promise<Buffer> {
   return inflight;
 }
 
-/** Removes the cached file (test hook / manual repair). */
+/** Removes the cached file and memory entry (test hook / manual repair). */
 export function clearVendorCache(): void {
+  memoryCache = null;
   try {
     rmSync(vendorCachePath());
   } catch {
@@ -107,13 +129,10 @@ export function clearVendorCache(): void {
   }
 }
 
-/** Response for the vendor route: local bytes, correct MIME, long cache. */
 export async function vendorAssetResponse(): Promise<Response> {
   const data = await ensureVendorAsset();
-  return new Response(new Uint8Array(data), {
-    headers: {
-      'Content-Type': 'application/javascript; charset=utf-8',
-      'Cache-Control': 'public, max-age=31536000, immutable',
-    },
+  const body = new Uint8Array(data.buffer, data.byteOffset, data.byteLength) as Uint8Array<ArrayBuffer>;
+  return new Response(body, {
+    headers: VENDOR_RESPONSE_HEADERS,
   });
 }
