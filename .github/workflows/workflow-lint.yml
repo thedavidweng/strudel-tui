@@ -31,3 +31,16 @@ jobs:
         uses: jdx/arbitre@e96132ce6c8d7f0053b56b652f86d8b5ae3e8ef5 # v3.1.0
         with:
           profile: default
+
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          install_args: hk zizmor
+          cache_save: ${{ github.event_name != 'pull_request' }}
+      - name: Repository conventions
+        env:
+          MISE_AUTO_INSTALL: 'false'
+        run: mise run conventions
+      - name: Workflow security audit
+        env:
+          MISE_AUTO_INSTALL: 'false'
+        run: mise exec -- zizmor --no-online-audits .github/workflows
