@@ -39,16 +39,18 @@ jobs:
       - name: Binary exists and is executable
         run: |
           test -f bin/strudel-tui
-          test -x bin/strudel-tui || chmod +x bin/strudel-tui
+          test -x bin/strudel-tui
 
       - name: CLI --help works
-        run: ./bin/strudel-tui --help 2>&1 | head -20
+        shell: bash
+        run: ./bin/strudel-tui --help 2>&1 | sed -n '1,20p'
 
       - name: CLI --version works
         run: ./bin/strudel-tui --version 2>&1
 
       - name: Config subcommand available
-        run: ./bin/strudel-tui config --help 2>&1 | head -10
+        shell: bash
+        run: ./bin/strudel-tui config --help 2>&1 | sed -n '1,10p'
 
       - name: Pattern loader works (list built-in patterns)
         run: |
