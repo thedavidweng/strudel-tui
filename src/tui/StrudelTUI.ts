@@ -572,7 +572,6 @@ export class StrudelTUI implements InputHost {
     this.configContainer.clear();
     this.configContainer.addChild(this.configPanel as unknown as Component);
 
-    this.addMessage('system', `Opening ${mode} panel... (press Escape to close)`);
     this.tui.requestRender();
   }
 

@@ -25,8 +25,8 @@ You get a two-pane terminal UI: the pattern editor and input box on the left,
 message history on the right, and a three-line status bar on top.
 
 ```text
-strudel-tui v0.1.0                    No AI provider configured — send /config to set up
-STOPPED  ·  130 BPM  ·  untitled  ·  ◇ keyword  ·  model not set — /config
+strudel-tui v0.1.0     Supported: OpenAI · DeepSeek · Moonshot · Qwen · OpenRouter
+Stopped  ·  130 BPM  ·  untitled  ·  AI off  ·  model not set — /config
 ──────────────────────────────────────────────────────────────────────────────
 ┌────────────────────────────────────────────┬─────────────────────────────┐
 │                                            │                             │
@@ -37,9 +37,8 @@ STOPPED  ·  130 BPM  ·  untitled  ·  ◇ keyword  ·  model not set — /conf
 *(Illustrative — empty session right after launch; the pattern slot reads
 `untitled` until you save.)*
 
-The status bar reads `STOPPED` until you play, and shows which mode the agent
-is in: `◇ keyword` without an API key, `◆ AI` with your model's name when one
-is configured.
+The status bar reads `Stopped` until you play. Without an API key it shows
+`AI off`; once a model is configured it shows the model's name instead.
 
 ## 2. Type a pattern
 
